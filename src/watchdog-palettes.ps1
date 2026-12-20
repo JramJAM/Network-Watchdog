@@ -54,30 +54,33 @@ function Set-WatchdogAppearance([string]$id) {
 }
 
 function Show-WatchdogPalettes {
-    $picker = [Windows.Forms.Form]@{
+    $picker = [WatchdogAppearance.ThemePicker]@{
         Name = 'ThemePicker'; Text = 'Color themes'; StartPosition = 'CenterParent'
-        FormBorderStyle = 'FixedDialog'; MinimizeBox = $false; MaximizeBox = $false
-        ClientSize = [Drawing.Size]::new(680, 620); AutoScaleMode = 'None'
+        FormBorderStyle = 'Sizable'; MinimizeBox = $false; MaximizeBox = $false
+        ClientSize = [Drawing.Size]::new(1040, 820); AutoScaleMode = 'None'
     }
     try {
         $heading = Add-Label $picker 'Color themes' 22 15 615 34
         $heading.Name = 'GalleryHeading'
-        [void](Add-Label $picker 'Choose a theme to apply it immediately.' 23 51 610 23)
+        $hint = Add-Label $picker 'Choose a theme to apply it immediately.' 188 15 610 34
+        $hint.Name = 'GalleryHint'
         $list = [WatchdogAppearance.ThemeList]@{
             Name = 'ThemeList'; AccessibleName = 'Color themes'
             Location = [Drawing.Point]::new(20, 82); Size = [Drawing.Size]::new(640, 486)
         }
         $picker.Controls.Add($list)
         $ids = @('System') + @($script:palettes.Keys)
-        $list.AddOption('System Default', $null, 'Automatic', 'Follow Windows colors and appearance.')
+        $list.AddOption('System Default', $null, 'Automatic', 'Follow Windows colors and appearance.', $null)
         foreach ($scheme in $script:palettes.Values) {
             $kind = if ($scheme.Dark) { 'Dark' } else { 'Light' }
-            $list.AddOption($scheme.Name, $scheme.Swatches, $kind, $scheme.Description)
+            $list.AddOption($scheme.Name, $scheme.Swatches, $kind, $scheme.Description, $scheme.Roles)
         }
-        $notice = Add-Label $picker 'Windows contrast themes take priority.' 23 580 508 30
-        if (!$script:palettes.Count) { $notice.Text = 'Themes unavailable. Restore the catalog to use custom themes.' }
-        elseif ($script:preferredMode -in 'Light','Dark') { $notice.Text = 'A manual light or dark mode is active.' }
+        $notice = Add-Label $picker 'A manual light or dark mode is active.' 24 762 508 58
+        $notice.Name = 'GalleryNotice'
+        $heading.TextAlign = $hint.TextAlign = $notice.TextAlign = 'MiddleLeft'
         $list.SelectedIndex = [Array]::IndexOf($ids, $script:preferredMode)
+        if (!$script:palettes.Count) { $notice.Text = 'Themes unavailable. Restore the catalog to use custom themes.' }
+        elseif ($list.SelectedIndex -ge 0) { $notice.Text = $list.Controls[$list.SelectedIndex].Text + ' selected.' }
         $list.Add_SelectedIndexChanged({
             if ($list.SelectedIndex -lt 0) { return }
             $choice = $ids[$list.SelectedIndex]
@@ -86,7 +89,7 @@ function Show-WatchdogPalettes {
             if ($script:preferredMode -cne $choice) {
                 $list.SelectedIndex = [Array]::IndexOf($ids, $script:preferredMode)
             } elseif ($script:palettes.Count) {
-                $notice.Text = 'Windows contrast themes take priority.'
+                $notice.Text = $list.Controls[$list.SelectedIndex].Text + ' selected.'
             }
         })
         $done = Add-Button $picker 'Done' 568 580 90
@@ -94,7 +97,7 @@ function Show-WatchdogPalettes {
         $done.DialogResult = 'Cancel'
         $picker.CancelButton = $done
         $picker.AcceptButton = $done
-        $picker.ActiveControl = $list
+        $picker.ActiveControl = $list.Controls[[Math]::Max(0,$list.SelectedIndex)]
         Set-TabOrder @($list,$done)
         Initialize-DialogAppearance $picker
         [void]$picker.ShowDialog($form)

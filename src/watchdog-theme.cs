@@ -269,11 +269,20 @@ namespace WatchdogAppearance {
                     lastDpi = dpi;
                     lastScale = textScale;
                 }
-                form.ClientSize = new Size(Math.Min(desired.Width + scrollWidth, maxWidth),
-                    Math.Min(desired.Height + scrollHeight, maxHeight));
-                if (scrollHeight != 0 || scrollWidth != 0) {
-                    form.AutoScroll = true;
-                    form.AutoScrollMinSize = desired;
+                var picker = form as ThemePicker;
+                if (picker != null) {
+                    picker.MinimumSize = Size.Empty;
+                    picker.ClientSize = new Size(Math.Min(desired.Width, maxWidth), Math.Min(desired.Height, maxHeight));
+                    picker.MinimumSize = new Size(Math.Min(picker.Width, (int)(336*scale) + work.Width - maxWidth),
+                        Math.Min(picker.Height, (int)(300*scale) + work.Height - maxHeight));
+                    picker.Arrange();
+                } else {
+                    form.ClientSize = new Size(Math.Min(desired.Width + scrollWidth, maxWidth),
+                        Math.Min(desired.Height + scrollHeight, maxHeight));
+                    if (scrollHeight != 0 || scrollWidth != 0) {
+                        form.AutoScroll = true;
+                        form.AutoScrollMinSize = desired;
+                    }
                 }
                 form.Left = Math.Max(work.Left, Math.Min(form.Left, work.Right - form.Width));
                 form.Top = Math.Max(work.Top, Math.Min(form.Top, work.Bottom - form.Height));
@@ -291,47 +300,212 @@ namespace WatchdogAppearance {
         }
     }
 
-    // A native list keeps arrow keys, type-ahead, scrolling and screen reader names.
-    public sealed class ThemeList : ListBox {
-        private readonly List<Color[]> colors = new List<Color[]>();
-        private readonly List<string> kinds = new List<string>(), descriptions = new List<string>();
-        public Color Accent { get; set; }
-        public Color AccentText { get; set; }
+    // Keep the heading and Done action outside the scrolling options.
+    public sealed class ThemePicker : Form {
+        protected override void OnResize(EventArgs e) {
+            base.OnResize(e);
+            Arrange();
+        }
+
+        public void Arrange() {
+            var list = Controls["ThemeList"] as ThemeList;
+            if (list == null || !Controls.ContainsKey("DoneTheme")) return;
+            float scale = Font.Size / (40f / 3);
+            Func<int, int> px = v => (int)Math.Round(v * scale);
+            int w = ClientSize.Width, h = ClientSize.Height;
+            bool narrow = w < px(520);
+            int x = px(narrow ? 12 : 24);
+            int top = px(narrow ? 79 : 60), footer = px(58);
+            Controls["GalleryHeading"].SetBounds(x, px(narrow ? 6 : 14), px(160), px(34));
+            int start = narrow ? x : x + px(164);
+            Controls["GalleryHint"].SetBounds(start, px(narrow ? 38 : 15), w - start - x, px(34));
+            list.SetBounds(x, top, w - x - px(8), Math.Max(1, h - top - footer));
+            Controls["GalleryNotice"].SetBounds(x, h - footer, w - 2*x - px(102), footer);
+            Controls["DoneTheme"].SetBounds(w - x - px(90), h - px(48), px(90), px(36));
+        }
+    }
+
+    // Native radio buttons provide one tab stop, checked state and an accessible
+    // action for every card. Grid navigation follows the current column count.
+    public sealed class ThemeList : Panel {
         public Color Edge { get; set; }
         public Color Card { get; set; }
         public Color Muted { get; set; }
-        private int hover = -1;
+        public Color Outline { get; set; }
+        public int Columns { get; private set; }
+        public event EventHandler SelectedIndexChanged;
+        private int selected = -1;
+        private string prefix = "";
+        private int lastKey;
+        private bool arranging;
 
         public ThemeList() {
-            IntegralHeight = false;
-            DrawMode = DrawMode.OwnerDrawFixed;
-            BorderStyle = BorderStyle.None;
-            ItemHeight = 76;
+            AutoScroll = true;
+            TabStop = false;
+            DoubleBuffered = true;
+            AccessibleRole = AccessibleRole.Grouping;
         }
 
-        public void AddOption(string name, Color[] swatches, string kind, string description) {
-            colors.Add(swatches);
-            kinds.Add(kind);
-            descriptions.Add(description);
-            Items.Add(name);
+        public int SelectedIndex {
+            get { return selected; }
+            set {
+                if (value == selected || value < -1 || value >= Controls.Count) return;
+                selected = value;
+                foreach (ThemeCard card in Controls) {
+                    card.Checked = card.TabIndex == selected;
+                    card.TabStop = card.TabIndex == Math.Max(0, selected);
+                }
+                if (value >= 0 && IsHandleCreated) ScrollControlIntoView(Controls[value]);
+                if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
+            }
+        }
+
+        public void AddOption(string name, Color[] swatches, string kind, string description,
+                              System.Collections.IDictionary roles) {
+            int index = Controls.Count;
+            var card = new ThemeCard(swatches, kind, description, roles) {
+                Text = name, AccessibleName = name, AccessibleDescription = kind + ". " + description,
+                TabIndex = index, TabStop = index == 0, AutoCheck = false, Cursor = Cursors.Hand
+            };
+            card.Click += delegate { Choose(index); };
+            Controls.Add(card);
         }
 
         protected override void OnSizeChanged(EventArgs e) {
             base.OnSizeChanged(e);
-            int height = Math.Min(255, Math.Max(1, ClientSize.Height / 6));
-            if (DrawMode == DrawMode.OwnerDrawFixed && ItemHeight != height) ItemHeight = height;
+            Reflow();
         }
 
-        protected override void OnMouseMove(MouseEventArgs e) {
-            base.OnMouseMove(e);
-            int row = IndexFromPoint(e.Location);
-            if (hover != row) { hover = row; Invalidate(); }
+        protected override void OnFontChanged(EventArgs e) {
+            base.OnFontChanged(e);
+            Reflow();
         }
 
-        protected override void OnMouseLeave(EventArgs e) {
-            hover = -1;
-            Invalidate();
-            base.OnMouseLeave(e);
+        private void Reflow() {
+            if (arranging || Controls.Count == 0 || Width < 1) return;
+            arranging = true;
+            SuspendLayout();
+            try {
+                AutoScrollPosition = Point.Empty;
+                float scale = Font.Size / (40f / 3);
+                Func<int, int> px = v => (int)Math.Round(v * scale);
+                int gap = px(14), width = Math.Max(1, Width - SystemInformation.VerticalScrollBarWidth - px(9));
+                Columns = Math.Max(1, Math.Min(3, (width + gap) / px(300)));
+                int cell = (width + gap) / Columns;
+                int systemHeight = px(width < px(480) ? 78 : 50);
+                Controls[0].SetBounds(0, 0, width, systemHeight);
+                int top = systemHeight + gap;
+                for (int first = 1; first < Controls.Count; first += Columns) {
+                    int count = Math.Min(Columns, Controls.Count - first);
+                    int height = 0;
+                    for (int i = 0; i < count; i++)
+                        height = Math.Max(height, ((ThemeCard)Controls[first+i]).CardHeight(cell-gap));
+                    for (int i = 0; i < count; i++) {
+                        int w = i == Columns-1 ? width - i*cell : cell-gap;
+                        Controls[first+i].SetBounds(i*cell, top, w, height);
+                    }
+                    top += height + gap;
+                }
+                AutoScrollMinSize = new Size(width, top-gap);
+            } finally { ResumeLayout(true); PerformLayout(); arranging = false; }
+            if (selected >= 0 && IsHandleCreated) ScrollControlIntoView(Controls[selected]);
+        }
+
+        internal bool Navigate(int current, Keys key) {
+            int last = Controls.Count - 1, next;
+            int step = Math.Max(1, Columns);
+            int page = step * Math.Max(1, ClientSize.Height / Math.Max(1, Controls[last].Height));
+            switch (key) {
+                case Keys.Home: next = 0; break;
+                case Keys.End: next = last; break;
+                case Keys.Left: next = current-1; break;
+                case Keys.Right: next = current+1; break;
+                case Keys.Up: next = current-step; break;
+                case Keys.Down: next = current == 0 ? 1 : current+step; break;
+                case Keys.PageUp: next = current-page; break;
+                case Keys.PageDown: next = current+page; break;
+                default: return false;
+            }
+            Choose(Math.Min(last, Math.Max(0, next)));
+            return true;
+        }
+
+        private void Choose(int index) {
+            Controls[index].Focus();
+            SelectedIndex = index;
+        }
+
+        internal void Search(int current, char letter) {
+            int now = Environment.TickCount;
+            if (unchecked(now-lastKey) > 1000) prefix = "";
+            lastKey = now;
+            prefix += letter;
+            for (int n = 0; n <= Controls.Count; n++) {
+                int index = (current + n) % Controls.Count;
+                if ((n > 0 || prefix.Length > 1) &&
+                    Controls[index].Text.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase)) {
+                    Choose(index);
+                    return;
+                }
+            }
+            prefix = "";
+        }
+    }
+
+    public sealed class ThemeCard : RadioButton {
+        private readonly Color[] swatches;
+        private readonly string kind, description;
+        private readonly System.Collections.IDictionary roles;
+        private bool hover;
+        private ThemeList Gallery { get { return (ThemeList)Parent; } }
+        private float ScaleFactor { get { return Font.Size / (40f / 3); } }
+        private int Px(int v) { return (int)Math.Round(ScaleFactor*v); }
+        private const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
+        private const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+        public ThemeCard(Color[] colors, string appearance, string detail, System.Collections.IDictionary palette) {
+            swatches = colors;
+            kind = appearance;
+            description = detail;
+            roles = palette;
+            AutoSize = false;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        // RadioButton can fire Click when it receives focus. In a manual
+        // light/dark mode, focusing System Default must not apply it.
+        private bool entering;
+        protected override void OnEnter(EventArgs e) {
+            entering = true;
+            try { base.OnEnter(e); }
+            finally { entering = false; }
+        }
+
+        protected override void OnClick(EventArgs e) {
+            if (!entering) base.OnClick(e);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            return Gallery.Navigate(TabIndex, keyData) || base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e) {
+            if (Char.IsLetterOrDigit(e.KeyChar)) {
+                Gallery.Search(TabIndex, e.KeyChar);
+                e.Handled = true;
+            }
+            base.OnKeyPress(e);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
+
+        private int PreviewHeight(int width) { return Math.Min(Px(158), (int)Math.Round((width-Px(24)) * .4)); }
+        internal int CardHeight(int width) {
+            int textHeight = TextRenderer.MeasureText(description, Font,
+                new Size(Math.Max(1,width-Px(26)), Int32.MaxValue), Wrap).Height;
+            return PreviewHeight(width) + Px(84) + Math.Max(Px(38), textHeight);
         }
 
         private static void Round(Graphics g, Rectangle rect, int radius, Color fill, Color edge, float width) {
@@ -347,49 +521,124 @@ namespace WatchdogAppearance {
             }
         }
 
-        protected override void OnDrawItem(DrawItemEventArgs e) {
-            if (e.Index < 0 || e.Index >= Items.Count) return;
-            bool selected = (e.State & DrawItemState.Selected) != 0;
+        protected override void OnPaint(PaintEventArgs e) {
+            var gallery = Gallery;
             Graphics g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            Rectangle r = e.Bounds;
-            using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, r);
-            float scale = r.Height / 76f;
-            Func<int, int> px = v => (int)Math.Round(scale * v);
-            var card = Rectangle.Inflate(r, -px(5), -px(4));
-            Color edge = selected || hover == e.Index ? Edge : NativeTheme.Tint(Card, ForeColor, 20);
-            Round(g, card, px(9), Card, edge, selected ? 2 * scale : scale);
-            int x = card.Left + px(13), y = card.Top + px(9);
-            int strip = card.Right - px(155);
-            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
-                        TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
-            using (var bold = new Font(Font.FontFamily, Font.Size * 1.1f, FontStyle.Bold, Font.Unit)) {
-                string text = Items[e.Index].ToString();
-                int width = Math.Min(strip - x - px(85), TextRenderer.MeasureText(g, text, bold).Width);
-                TextRenderer.DrawText(g, text, bold, new Rectangle(x, y, width, px(22)), ForeColor, flags);
-                TextRenderer.DrawText(g, kinds[e.Index], Font,
-                    new Rectangle(x + width + px(7), y, px(78), px(22)), Muted, flags);
-            }
-            TextRenderer.DrawText(g, descriptions[e.Index], Font,
-                new Rectangle(x, y + px(22), strip - x - px(5), px(30)), Muted,
-                TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
-            Color[] swatches = colors[e.Index];
-            if (swatches != null && !SystemInformation.HighContrast) {
-                for (int i = 0; i < swatches.Length; i++) {
-                    var box = new Rectangle(strip + px(i * 22), r.Top + px(23), px(20), px(30));
-                    Round(g, box, px(5), swatches[i], NativeTheme.Tint(Card, ForeColor, 40), scale * 0.6f);
+            g.Clear(gallery.BackColor);
+            if (Width < Px(120) || Height < Px(36)) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int x = Px(12);
+            Rectangle r = Rectangle.Inflate(ClientRectangle, -Px(2), -Px(2));
+            Color ink = gallery.ForeColor, muted = gallery.Muted;
+            Round(g, r, Px(12), gallery.Card, Checked || hover ? gallery.Edge : gallery.Outline,
+                  ScaleFactor * (Checked ? 2.6f : hover ? 1.6f : 1f));
+            int y = Height / 2;
+            using (var bold = new Font(Font.FontFamily, 14.6f * ScaleFactor, FontStyle.Bold, GraphicsUnit.Pixel)) {
+                if (swatches == null) {
+                    using (var pen = new Pen(ink, ScaleFactor*1.5f)) {
+                        g.DrawRectangle(pen, Px(18), y-Px(9), Px(17), Px(12));
+                        g.DrawLine(pen, Px(26), y+Px(3), Px(26), y+Px(7));
+                        g.DrawLine(pen, Px(21), y+Px(7), Px(31), y+Px(7));
+                    }
+                    bool stack = Width < Px(480);
+                    TextRenderer.DrawText(g, Text, bold, new Rectangle(Px(47), stack ? Px(7) : 0,
+                        Px(122), stack ? Px(22) : Height), ink, Line);
+                    int left = Px(stack ? 47 : 170);
+                    TextRenderer.DrawText(g, description, Font, new Rectangle(left, stack ? Px(30) : 0,
+                        Width-left-Px(42), stack ? Px(44) : Height), muted, stack ? Wrap : Line);
+                } else {
+                    int w = Width-2*x, h = PreviewHeight(Width);
+                    if (!SystemInformation.HighContrast) {
+                        DrawPreview(g, new Rectangle(x, x, w, h));
+                        for (int i=0; i<5; i++) {
+                            int a = (w+Px(3))*i/5, b = (w+Px(3))*(i+1)/5;
+                            Round(g, new Rectangle(x+a, x+h+Px(10), b-a-Px(3), Px(14)), Px(3), swatches[i],
+                                NativeTheme.Tint(gallery.Card, ink, 45), ScaleFactor*.8f);
+                        }
+                    }
+                    y = x+h+Px(44);
+                    int badge = Px(kind == "Light" ? 39 : 37);
+                    int measured = TextRenderer.MeasureText(g, Text, bold, new Size(Int32.MaxValue, Int32.MaxValue),
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+                    int title = Math.Min(Width-x-badge-Px(53), measured + Px(2));
+                    TextRenderer.DrawText(g, Text, bold, new Rectangle(x,y-Px(12),title,Px(24)), ink, Line);
+                    Rectangle tag = new Rectangle(x+title+Px(8), y-Px(10), badge, Px(20));
+                    Round(g, tag, Px(4), gallery.BackColor, gallery.Outline, ScaleFactor);
+                    using (var small = new Font(Font.FontFamily, 12*ScaleFactor, GraphicsUnit.Pixel))
+                        TextRenderer.DrawText(g, kind, small, tag, NativeTheme.Readable(gallery.BackColor, muted, ink, 4.5),
+                            Line | TextFormatFlags.HorizontalCenter);
+                    TextRenderer.DrawText(g, description, Font,
+                        new Rectangle(x,y+Px(14),w,Height-y-Px(18)), muted, Wrap);
                 }
             }
-            if (selected) {
-                int left = card.Right - px(34), top = r.Top + px(26);
-                using (var brush = new SolidBrush(Accent)) g.FillEllipse(brush, left, top, px(23), px(23));
-                using (var pen = new Pen(AccentText, 2 * scale)) {
-                    g.DrawLines(pen, new [] { new Point(left + px(5), top + px(12)),
-                        new Point(left + px(10), top + px(16)), new Point(left + px(18), top + px(7)) });
+            int cx = Width-Px(24), radius = Px(10);
+            var circle = new Rectangle(cx-radius,y-radius,2*radius,2*radius);
+            using (var pen = new Pen(Checked ? gallery.Edge : muted, ScaleFactor*1.25f))
+                g.DrawEllipse(pen, circle);
+            if (Checked) {
+                using (var brush = new SolidBrush(gallery.Edge)) g.FillEllipse(brush, circle);
+                using (var pen = new Pen(gallery.Card, ScaleFactor*2)) {
+                    g.DrawLines(pen, new [] { new Point(cx-Px(6), y), new Point(cx-Px(2),y+Px(4)), new Point(cx+Px(6),y-Px(5)) });
                 }
             }
-            if ((e.State & DrawItemState.Focus) != 0 && ShowFocusCues)
-                ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(card, -px(4), -px(4)), ForeColor, Card);
+            if (Focused && ShowFocusCues)
+                ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(r,-Px(5),-Px(5)), ink, gallery.Card);
+        }
+
+        // A small, static Monitoring page. No host, application or log is read from the profile.
+        private void DrawPreview(Graphics g, Rectangle frame) {
+            float unit = frame.Height / 116f;
+            Func<int,int> u = n => (int)Math.Round(n*unit);
+            int x = frame.X, y = frame.Y, w = frame.Width, mid = x+w/2;
+            Color surface = (Color)roles["surface"], ink = (Color)roles["primaryText"];
+            Color action = (Color)roles["primaryAction"], onAction = (Color)roles["onPrimaryAction"];
+            Color field = (Color)roles["inputBackground"], input = (Color)roles["inputText"];
+            Color edge = (Color)roles["controlBorder"];
+            Color accent = NativeTheme.Readable(surface, action, ink, 4.5);
+            Round(g, frame, u(6), surface, edge, unit);
+            using (var strong = new Font(Font.FontFamily, 11.5f*unit, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var label = new Font(Font.FontFamily, 10*unit, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var small = new Font(Font.FontFamily, 10*unit, GraphicsUnit.Pixel))
+            using (var pen = new Pen(accent, 1.2f*unit)) {
+                // Network tree and title.
+                g.DrawRectangle(pen,x+u(12),y+u(6),u(5),u(4));
+                g.DrawLine(pen,x+u(14),y+u(10),x+u(14),y+u(13));
+                g.DrawLine(pen,x+u(10),y+u(13),x+u(19),y+u(13));
+                g.DrawRectangle(pen,x+u(8),y+u(14),u(5),u(4));
+                g.DrawRectangle(pen,x+u(16),y+u(14),u(5),u(4));
+                TextRenderer.DrawText(g,"JAM Network Watchdog",strong,new Rectangle(x+u(26),y+u(2),w-u(78),u(19)),ink,Line);
+                for (int i=0; i<5; i++)
+                    using (var b = new SolidBrush(swatches[i]))
+                        g.FillEllipse(b, frame.Right-u(44-i*7),y+u(9),u(6),u(6));
+
+                string[] tabs = { "Monitoring", "Failure response", "Event history" };
+                var center = Line | TextFormatFlags.HorizontalCenter;
+                int third = (w-u(16))/3;
+                for (int i=0; i<3; i++) {
+                    Rectangle tab = new Rectangle(x+u(8)+i*third,y+u(23),third,u(18));
+                    Round(g,tab,u(3),i==0 ? action : surface,accent,unit);
+                    TextRenderer.DrawText(g,tabs[i],label,tab,i==0 ? onAction : accent,center);
+                }
+                int left = x+u(8), right = mid+u(7), col = w/2-u(15);
+                TextRenderer.DrawText(g,"Hosts",strong,new Rectangle(left,y+u(43),col,u(17)),accent,Line);
+                TextRenderer.DrawText(g,"Failure rule",strong,new Rectangle(right,y+u(43),col,u(17)),accent,Line);
+                Round(g,new Rectangle(left,y+u(61),col,u(27)),u(3),field,edge,unit);
+                TextRenderer.DrawText(g,"router.example",small,new Rectangle(left+u(5),y+u(62),col-u(8),u(12)),input,Line);
+                TextRenderer.DrawText(g,"printer.example",small,new Rectangle(left+u(5),y+u(74),col-u(8),u(12)),input,Line);
+                Rectangle test = new Rectangle(left,y+u(92),u(62),u(17));
+                Round(g,test,u(3),surface,accent,unit);
+                TextRenderer.DrawText(g,"Test hosts",label,test,accent,center);
+                TextRenderer.DrawText(g,"2 replies",small,new Rectangle(test.Right+u(6),test.Y,col-u(68),test.Height),ink,Line);
+                Round(g,new Rectangle(right,y+u(61),col,u(20)),u(3),field,edge,unit);
+                TextRenderer.DrawText(g,"Any monitored host",small,new Rectangle(right+u(5),y+u(61),col-u(21),u(20)),input,Line);
+                pen.Color = input;
+                int arrow = right+col-u(9);
+                g.DrawLines(pen,new []{new Point(arrow-u(3),y+u(69)),new Point(arrow,y+u(72)),new Point(arrow+u(3),y+u(69))});
+                TextRenderer.DrawText(g,"Misses per host",small,new Rectangle(right,y+u(89),col-u(36),u(20)),ink,Line);
+                Rectangle value = new Rectangle(right+col-u(32),y+u(89),u(32),u(20));
+                Round(g,value,u(3),field,edge,unit);
+                TextRenderer.DrawText(g,"5",label,value,input,center);
+            }
         }
     }
 

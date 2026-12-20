@@ -60,8 +60,58 @@ function Test-ThemeCatalog {
     }
 }
 
-function Invoke-ThemePicker([int]$wantedRow, [switch]$Escape) {
+function Assert-CheckedCard($gallery, $cards, [int]$index) {
+    $card = $cards[$index]
+    if ($gallery.SelectedIndex -ne $index -or !$card.Checked -or !$card.TabStop -or
+        @($cards | Where-Object Checked).Count -ne 1 -or @($cards | Where-Object TabStop).Count -ne 1 -or
+        !($card.AccessibilityObject.State -band [Windows.Forms.AccessibleStates]::Checked)) {
+        throw "Expected one checked, keyboard-accessible theme at index $index."
+    }
+    $id = if ($index) { $expectedThemes[$index - 1].id } else { 'System' }
+    Assert-ThemeSelection $id
+}
+
+function Invoke-CardKey($card, [Windows.Forms.Keys]$key) {
+    # Route WM_KEYDOWN only through this dialog. No desktop input is generated.
+    $message = [Windows.Forms.Message]::Create($card.Handle, 0x100, [intptr][int]$key, [intptr]::Zero)
+    if (!$card.PreProcessMessage([ref]$message)) { throw "The picker did not handle $key." }
+}
+
+function Test-GalleryLayout($popup, $gallery, $cards, $done) {
+    $area = [Windows.Forms.Screen]::FromControl($popup).WorkingArea
+    if ($popup.Width -gt $area.Width -or $popup.Height -gt $area.Height -or
+        !$popup.ClientRectangle.Contains($done.Bounds) -or $gallery.Bottom -gt $done.Top) {
+        throw 'The picker or its Done button does not fit the work area.'
+    }
+    $scale = $popup.Font.Size / (40.0 / 3)
+    $initialSize = $popup.ClientSize
+    foreach ($columns in 3,2,1) {
+        $width = [int](@(0,460,740,1040)[$columns] * $scale)
+        if ($width -gt $initialSize.Width) { continue }
+        $popup.ClientSize = [Drawing.Size]::new($width, [Math]::Min($initialSize.Height, [int](640 * $scale)))
+        if ($gallery.Columns -ne $columns -or $gallery.HorizontalScroll.Visible -or
+            !$popup.ClientRectangle.Contains($done.Bounds) -or $gallery.Bottom -gt $done.Top) {
+            throw "Expected $columns columns and a visible footer at width $width."
+        }
+        if ($cards[0].Bottom -gt $cards[1].Top -or $cards[0].Left -ne $cards[1].Left -or
+            [Math]::Abs($cards[0].Right - $cards[$columns].Right) -gt 3) {
+            throw 'System Default should span its own row.'
+        }
+        for ($i = 1; $i -lt $cards.Count; $i++) {
+            $card = $cards[$i]
+            if ($card.Left -lt 0 -or $card.Right -gt $gallery.ClientSize.Width -or
+                ($i -gt $columns -and $card.Top -lt $cards[$i - $columns].Bottom) -or
+                (($i - 1) % $columns -and ($card.Left -lt $cards[$i - 1].Right -or $card.Top -ne $cards[$i - 1].Top))) {
+                throw "Clipped or overlapping theme card $i in $columns columns."
+            }
+        }
+    }
+    $popup.ClientSize = $initialSize
+}
+
+function Invoke-ThemePicker([int]$wantedRow, [switch]$Escape, [switch]$CheckLayout) {
     # Inspect the real modal dialog on its nested message loop.
+    $modeBefore = $script:preferredMode
     $pickerProbe = [Windows.Forms.Timer]@{ Interval = 150 }
     $pickerState = @{ Opened = $false; Error = $null }
     $pickerProbe.Add_Tick({
@@ -75,24 +125,63 @@ function Invoke-ThemePicker([int]$wantedRow, [switch]$Escape) {
                 $popup.CancelButton -ne $done -or $popup.AcceptButton -ne $done) {
                 throw 'Expected a single Done action and Escape to close.'
             }
-            if (!$choices.AccessibleName -or !$choices.TabStop -or $choices.DrawMode -eq 'Normal' -or
-                $choices.Items.Count -ne ($expectedThemes.Count + 1) -or
-                $choices.GetItemText($choices.Items[0]) -cne 'System Default') {
-                throw 'The accessible swatch list or System Default option is missing.'
+            $cards = @($choices.Controls | Sort-Object TabIndex)
+            if (!$choices.AccessibleName -or $choices.TabStop -or !$choices.AutoScroll -or
+                $cards.Count -ne ($expectedThemes.Count + 1) -or
+                $cards[0].AccessibleName -cne 'System Default') {
+                throw 'The accessible gallery or System Default option is missing.'
             }
-            for ($row = 0; $row -lt $expectedThemes.Count; $row++) {
-                if ($choices.GetItemText($choices.Items[$row + 1]) -cne $expectedThemes[$row].name) {
-                    throw "Unexpected palette label at index $row."
+            for ($row = 0; $row -lt $cards.Count; $row++) {
+                $card = $cards[$row]
+                if ($card -isnot [Windows.Forms.RadioButton] -or $card.TabIndex -ne $row -or !$card.CanSelect) {
+                    throw "Missing selectable radio button at index $row."
+                }
+                if (!$row) { continue }
+                $entry = $expectedThemes[$row - 1]
+                if ($card.AccessibleName -cne $entry.name -or $card.AccessibleDescription -notmatch $entry.appearance -or
+                    !$card.AccessibleDescription.Contains($entry.description)) {
+                    throw "Unexpected accessible theme information at index $row."
                 }
             }
-            $choices.SelectedIndex = $wantedRow
-            $expected = if ($wantedRow) { $expectedThemes[$wantedRow - 1].id } else { 'System' }
-            Assert-ThemeSelection $expected
+            if ($modeBefore -in 'Light','Dark') {
+                Assert-ThemeSelection $modeBefore
+                if ($choices.SelectedIndex -ne -1 -or @($cards | Where-Object Checked).Count) {
+                    throw 'Opening the picker replaced a manual mode.'
+                }
+            }
+            if ($CheckLayout) {
+                Assert-CheckedCard $choices $cards $expectedThemes.Count
+                if (!$choices.ClientRectangle.IntersectsWith($cards[-1].Bounds)) {
+                    throw 'The saved theme was not visible when reopening.'
+                }
+                Test-GalleryLayout $popup $choices $cards $done
+                Invoke-CardKey $cards[-1] Home
+                Assert-CheckedCard $choices $cards 0
+                Invoke-CardKey $cards[0] Right
+                Assert-CheckedCard $choices $cards 1
+                foreach ($point in [Drawing.Point]::new(20,20), [Drawing.Point]::new($cards[1].Width-20,$cards[1].Height-20)) {
+                    $hit = [Drawing.Point]::new($cards[1].Left+$point.X,$cards[1].Top+$point.Y)
+                    if ($choices.ClientRectangle.Contains($hit) -and $choices.GetChildAtPoint($hit) -ne $cards[1]) {
+                        throw 'The preview or description does not belong to the selectable card.'
+                    }
+                }
+                $below = 1 + $choices.Columns
+                Invoke-CardKey $cards[1] Down
+                Assert-CheckedCard $choices $cards $below
+                Invoke-CardKey $cards[$below] Up
+                Assert-CheckedCard $choices $cards 1
+                Invoke-CardKey $cards[1] End
+                Assert-CheckedCard $choices $cards $expectedThemes.Count
+                if (!$choices.ClientRectangle.IntersectsWith($cards[-1].Bounds)) {
+                    throw 'End did not scroll to the last theme.'
+                }
+            }
+            $choices.ScrollControlIntoView($cards[$wantedRow])
+            $cards[$wantedRow].PerformClick()
+            Assert-CheckedCard $choices $cards $wantedRow
             if (!$popup.Visible) { throw 'Selection closed the gallery.' }
             if ($Escape) {
-                # Route WM_KEYDOWN through the list and its parent without sending keys to the desktop.
-                $key = [Windows.Forms.Message]::Create($choices.Handle, 0x100, [intptr]27, [intptr]::Zero)
-                if (!$choices.PreProcessMessage([ref]$key)) { throw 'The picker did not handle Escape.' }
+                Invoke-CardKey $cards[$wantedRow] Escape
             } else { $done.PerformClick() }
             if ($popup.DialogResult -ne 'Cancel') { throw 'Done or Escape did not dismiss the picker.' }
             $pickerState.Opened = $true
@@ -135,11 +224,12 @@ function Test-Palette {
             $paletteButton.Left -lt $title.Right -or $paletteButton.TabIndex -ge $modeButton.TabIndex) {
             throw 'Expected an accessible palette button between the heading and the sun/moon button.'
         }
+        if ($factor -eq 2) { Invoke-ThemePicker $expectedThemes.Count -CheckLayout }
     }
     Assert-ThemeSelection $expectedThemes[-1].id
     if (!(Get-WindowsAppearance).Custom) { throw 'Saved palette was not restored.' }
     Test-ThemeCatalog
-    Invoke-ThemePicker 0 -Escape
+    Invoke-ThemePicker 0 -Escape -CheckLayout
     Assert-ThemeSelection 'System'
     Invoke-ThemePicker 1
     Assert-ThemeSelection $expectedThemes[0].id
@@ -189,6 +279,9 @@ $probe = [Windows.Forms.Timer]@{ Interval = 150 }
 $check = @{ Done = $false; Error = $null }
 $probe.Add_Tick({
     $probe.Stop()
+    # The timer predates Settings and can deliver ticks with the host's
+    # startup DPI context. Open the picker in the editor's per-monitor context.
+    $priorContext = [WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
     try {
         if ($appearancePath -ne $fixture -or !$dryRun.Checked) { throw 'Expected an isolated dry-run profile.' }
         Test-Palette
@@ -196,7 +289,10 @@ $probe.Add_Tick({
         $check.Done = $true
     } catch {
         $check.Error = $_
-    } finally { $form.Close() }
+    } finally {
+        $form.Close()
+        [void][WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext($priorContext)
+    }
 })
 if (Test-Path -LiteralPath $sandbox) { throw 'Test directory already exists.' }
 try {

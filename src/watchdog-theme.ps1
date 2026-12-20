@@ -64,7 +64,8 @@ function Get-WindowsAppearance([bool]$contrast = [Windows.Forms.SystemInformatio
 }
 
 function Set-ControlAppearance($control, $theme) {
-    $control.BackColor = $theme.Panel
+    $control.BackColor = if ($theme.Custom -and ($control -is [WatchdogAppearance.ThemePicker] -or
+        $control.Parent -is [WatchdogAppearance.ThemePicker])) { $theme.Roles.appBackground } else { $theme.Panel }
     $control.ForeColor = $theme.Text
     if ($control -is [WatchdogAppearance.Label] -or $control -is [WatchdogAppearance.Button]) {
         $control.DisabledInk = if ($theme.Custom) { $theme.Roles.disabledText }
@@ -86,12 +87,16 @@ function Set-ControlAppearance($control, $theme) {
     }
     if ($control -is [WatchdogAppearance.ThemeList]) {
         $control.Enabled = !$theme.Contrast
-        $control.Accent = if ($theme.Custom) { $theme.Roles.primaryAction } else { [Drawing.SystemColors]::Highlight }
-        $control.AccentText = if ($theme.Custom) { $theme.Roles.onPrimaryAction } else { [Drawing.SystemColors]::HighlightText }
-        $control.Edge = if ($theme.Custom) { $theme.Roles.selectedBorder } else { $theme.Accent }
-        $control.Muted = if ($theme.Custom) { $theme.Roles.secondaryText } else { $theme.Text }
         $control.Card = $theme.Panel
-        $control.BackColor = if ($theme.Custom) { $theme.Roles.appBackground } else { $theme.Panel }
+        $edge = if ($theme.Custom) { $theme.Roles.selectedBorder } else { $theme.Accent }
+        $muted = if ($theme.Custom) { $theme.Roles.secondaryText } else { $theme.Text }
+        $control.Edge = [WatchdogAppearance.NativeTheme]::Readable($theme.Panel,$edge,$theme.Text,3)
+        $control.Muted = [WatchdogAppearance.NativeTheme]::Readable($theme.Panel,$muted,$theme.Text,4.5)
+        $control.Outline = if ($theme.Custom -and $theme.Roles.decorativeBorder) { $theme.Roles.decorativeBorder }
+        else { [WatchdogAppearance.NativeTheme]::Tint($theme.Panel,$theme.Text,24) }
+        [WatchdogAppearance.NativeTheme]::Child($control,$theme.Dark)
+        $control.Invalidate($true)
+        return
     }
     if ($control -is [Windows.Forms.ButtonBase]) {
         $control.FlatStyle = if ($theme.Contrast -and $control.Name -notin 'ModeButton','ThemePickerButton') { 'System' } else { 'Flat' }

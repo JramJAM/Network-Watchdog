@@ -40,7 +40,9 @@ switch to that mode. The app remembers the override or resumes following
 Windows when the new mode matches Windows. During high contrast, the button
 clears overrides without changing the system contrast colors.
 
-Check the 680 × 620 picker at default and enlarged text sizes. Start with a
+Check the resizable picker at default and enlarged text sizes. Resize from
+three columns to two and one. Check that Done stays visible and arrow keys,
+Home and End select and scroll to the expected card. Start with a
 light palette and close with Done, then repeat with a dark palette and Escape.
 Both should retain the selection and return focus to the palette button.
 Before and after toggling, check the current icon, the next action and the
