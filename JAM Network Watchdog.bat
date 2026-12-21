@@ -71,6 +71,8 @@ $startupDisabledPath = Join-Path $watchdogDirectory 'startup-disabled.flag'
 $settingsPath = Join-Path $watchdogDirectory 'settings.json'
 $eventPath = Join-Path $watchdogDirectory 'watchdog-events.log'
 $legacyAppsPath = Join-Path $watchdogDirectory 'legacy-apps.json'
+# BEGIN PORTABLE DEFAULTS
+$shutdownAction = 'forced shutdown'
 $failureRules = [ordered]@{
     Any = 'Any monitored host reaches the threshold'
     All = 'All monitored hosts reach the threshold'
@@ -115,6 +117,7 @@ function ConvertTo-WatchdogHosts([string]$Text) {
     }
     return $names
 }
+# END PORTABLE DEFAULTS
 
 function Test-WatchdogImage($Name) {
     return $Name -is [string] -and $Name.Length -le 255 -and
@@ -153,6 +156,7 @@ function ConvertTo-WatchdogApps($Apps) {
     }
 }
 
+# BEGIN PORTABLE VALIDATION
 function ConvertTo-WatchdogSettings([Collections.IDictionary]$Values) {
     $result = [ordered]@{}
     if ($Values.TARGETS -isnot [string]) { throw 'Enter a list of hosts.' }
@@ -195,6 +199,7 @@ function ConvertTo-WatchdogSettings([Collections.IDictionary]$Values) {
     $result.CLOSE_APPS = @(ConvertTo-WatchdogApps $result.CLOSE_APPS)
     return $result
 }
+# END PORTABLE VALIDATION
 
 function Read-WatchdogSettings {
     $script:missingAppGroups = $false
@@ -252,6 +257,12 @@ function Test-WatchdogStartupOptOut {
 }
 # END WATCHDOG CONFIGURATION
 
+function Exit-WatchdogGate($gate) {
+    $gate.ReleaseMutex()
+    $gate.Dispose()
+}
+
+# BEGIN PORTABLE EVENTS
 function Write-WatchdogEvent([string]$Message, [string]$ConsoleDetail) {
     $stamp = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm:ss zzz', [Globalization.CultureInfo]::InvariantCulture)
     $line = "$stamp  $Message"
@@ -267,11 +278,12 @@ function Write-WatchdogEvent([string]$Message, [string]$ConsoleDetail) {
                 [IO.File]::Move($eventPath, $archive)
             }
             [IO.File]::AppendAllText($eventPath, $line + [Environment]::NewLine)
-        } finally { $gate.ReleaseMutex(); $gate.Dispose() }
+        } finally { Exit-WatchdogGate $gate }
     } catch {
         Write-Warning 'Could not write event history. Check local storage and account permissions.'
     }
 }
+# END PORTABLE EVENTS
 
 function Test-WatchdogReply([string]$Name) {
     $ping = [Net.NetworkInformation.Ping]::new()
@@ -283,13 +295,14 @@ function Test-WatchdogReply([string]$Name) {
     finally { $ping.Dispose() }
 }
 
+# BEGIN PORTABLE PROBES
 function Get-WatchdogCheck($Settings, [hashtable]$Failures, [string[]]$Names, [string[]]$RecoveryHosts) {
     $failed = [Collections.Generic.List[string]]::new()
     $recovered = $true
     $allHostsReplied = $true
     for ($index = 0; $index -lt $Names.Count; $index++) {
         if ($index -gt 0 -and $Settings.HOST_PING_DELAY -gt 0) {
-            if ($workerProcess.WaitForExit(1000 * $Settings.HOST_PING_DELAY)) { exit 1 }
+            Wait-WatchdogDelay $Settings.HOST_PING_DELAY
         }
         $name = $Names[$index]
         if (Test-WatchdogReply $name) {
@@ -319,6 +332,7 @@ function Get-WatchdogCheck($Settings, [hashtable]$Failures, [string[]]$Names, [s
         AllHostsReplied = $allHostsReplied
     }
 }
+# END PORTABLE PROBES
 
 function Get-WatchdogAppMatches($Processes, [string[]]$Images, [int[]]$WatchdogIds) {
     # Match a single snapshot literally, including names containing brackets.
@@ -390,6 +404,53 @@ function Invoke-WatchdogCommand([string]$FileName, [string]$Arguments) {
     finally { if ($process) { $process.Dispose() } }
 }
 
+# Windows integration. The portable state machine owns countdown and retry decisions.
+function Wait-WatchdogDelay([int]$Seconds) {
+    if ($workerProcess.WaitForExit(1000 * $Seconds)) { exit 1 }
+}
+
+function Assert-WatchdogWorker {
+    if ($workerProcess.HasExited) { exit 1 }
+}
+
+function Initialize-WatchdogShutdown {
+    $startupAbortCode = Invoke-WatchdogCommand shutdown.exe '/a'
+    if ($startupAbortCode -eq 0) { Write-WatchdogEvent 'Canceled a pending shutdown at startup.' }
+    elseif ($startupAbortCode -ne 1116) { Write-WatchdogEvent "Startup shutdown cancellation failed (Windows code $startupAbortCode)." }
+}
+
+function Stop-WatchdogShutdown {
+    $abortCode = Invoke-WatchdogCommand shutdown.exe '/a'
+    if ($abortCode -eq 0) {
+        Write-WatchdogEvent 'Hosts recovered. Canceled the scheduled Windows shutdown.'
+    } elseif ($abortCode -eq 1116) {
+        Write-WatchdogEvent 'Hosts recovered. Windows has no shutdown pending.'
+    } else {
+        Write-WatchdogEvent "Hosts recovered, but Windows shutdown cancellation failed (code $abortCode). Will retry."
+    }
+    return $abortCode -in 0, 1116
+}
+
+function Start-WatchdogShutdown($seconds, $minutes) {
+    $scheduleCode = Invoke-WatchdogCommand shutdown.exe "/s /t $seconds /f"
+    if ($scheduleCode -eq 0) {
+        Write-WatchdogEvent "Scheduled a forced shutdown in $minutes minutes."
+    } elseif ($scheduleCode -in 1115, 1190) {
+        Write-WatchdogEvent 'Windows already has a pending shutdown. Check the countdown in Windows.'
+    } elseif ($scheduleCode -eq 1460) {
+        Write-WatchdogEvent 'Shutdown request timed out. Check Windows before retrying. The monitor will check for recovery.'
+    } else {
+        Write-WatchdogEvent "Could not schedule shutdown (Windows code $scheduleCode). Will retry while the outage continues."
+    }
+    return @{ Pending = $scheduleCode -in 0, 1115, 1190, 1460; Timed = $scheduleCode -eq 0 }
+}
+
+function Complete-WatchdogShutdown {
+    Write-WatchdogEvent 'Shutdown deadline reached.'
+    exit 64
+}
+
+# BEGIN PORTABLE MONITOR
 function Initialize-WatchdogWorker([string]$Mode) {
     try {
         if ($checkOnly) {
@@ -413,14 +474,12 @@ function Initialize-WatchdogWorker([string]$Mode) {
         $activity, $settings.FAILURE_RULE, $settings.MAX_FAILS, $names.Count) ($names -join ', ')
 
     if ($Mode -eq 'supervised' -and !$env:WATCHDOG_RETRY -and $settings.SCHEDULE_SHUTDOWN -and -not $settings.DRY_RUN) {
-        $startupAbortCode = Invoke-WatchdogCommand shutdown.exe '/a'
-        if ($startupAbortCode -eq 0) { Write-WatchdogEvent 'Canceled a pending shutdown at startup.' }
-        elseif ($startupAbortCode -ne 1116) { Write-WatchdogEvent "Startup shutdown cancellation failed (Windows code $startupAbortCode)." }
+        Initialize-WatchdogShutdown
     }
 
     if ($Mode -eq 'supervised' -and $settings.STARTUP_GRACE_SECONDS -gt 0) {
         Write-WatchdogEvent "Startup grace period: first check in $($settings.STARTUP_GRACE_SECONDS) seconds."
-        if ($workerProcess.WaitForExit(1000 * $settings.STARTUP_GRACE_SECONDS)) { exit 1 }
+        Wait-WatchdogDelay $settings.STARTUP_GRACE_SECONDS
     }
 
     return @{
@@ -446,29 +505,22 @@ function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
         $check = @{ Triggered = $true; Recovered = $false; AllHostsReplied = $false }
     } else {
         $check = Get-WatchdogCheck $settings $State.Failures $names $recoveryHosts
-        if ($workerProcess.HasExited) { exit 1 }
+        Assert-WatchdogWorker
         $triggerDetail = 'Failure threshold reached by {0} host(s).' -f $check.TriggerHosts.Count
     }
 
     if ($State.Responding -and $check.Recovered) {
         if ($State.Countdown -and -not $settings.DRY_RUN) {
-            $abortCode = Invoke-WatchdogCommand shutdown.exe '/a'
-            if ($abortCode -eq 0) {
-                Write-WatchdogEvent 'Hosts recovered. Canceled the scheduled Windows shutdown.'
-            } elseif ($abortCode -eq 1116) {
-                Write-WatchdogEvent 'Hosts recovered. Windows has no shutdown pending.'
-            } else {
-                Write-WatchdogEvent "Hosts recovered, but Windows shutdown cancellation failed (code $abortCode). Will retry."
-            }
+            $canceled = Stop-WatchdogShutdown
         } else {
-            $abortCode = 0
+            $canceled = $true
             if ($State.Countdown -and -not $State.ShutdownExpired) {
                 Write-WatchdogEvent 'Dry run: hosts recovered. Would cancel the scheduled shutdown.'
             } else {
                 Write-WatchdogEvent 'Hosts recovered. Resuming normal monitoring.'
             }
         }
-        if ($abortCode -in 0, 1116) {
+        if ($canceled) {
             $State.Responding = $false
             $State.Countdown = $false
             $State.Deadline = $null
@@ -489,30 +541,20 @@ function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
         $seconds = 60 * $settings.SHUTDOWN_DELAY_MINUTES
         $scheduleStarted = [Diagnostics.Stopwatch]::GetTimestamp()
         if ($settings.DRY_RUN) {
-            $scheduleCode = 0
-            Write-WatchdogEvent "Dry run: would schedule a forced shutdown in $($settings.SHUTDOWN_DELAY_MINUTES) minutes."
+            $schedule = @{ Pending = $true; Timed = $true }
+            Write-WatchdogEvent "Dry run: would schedule a $shutdownAction in $($settings.SHUTDOWN_DELAY_MINUTES) minutes."
         } else {
-            $scheduleCode = Invoke-WatchdogCommand shutdown.exe "/s /t $seconds /f"
-            if ($scheduleCode -eq 0) {
-                Write-WatchdogEvent "Scheduled a forced shutdown in $($settings.SHUTDOWN_DELAY_MINUTES) minutes."
-            } elseif ($scheduleCode -in 1115, 1190) {
-                Write-WatchdogEvent 'Windows already has a pending shutdown. Check the countdown in Windows.'
-            } elseif ($scheduleCode -eq 1460) {
-                Write-WatchdogEvent 'Shutdown request timed out. Check Windows before retrying. The monitor will check for recovery.'
-            } else {
-                Write-WatchdogEvent "Could not schedule shutdown (Windows code $scheduleCode). Will retry while the outage continues."
-            }
+            $schedule = Start-WatchdogShutdown $seconds $settings.SHUTDOWN_DELAY_MINUTES
         }
-        if ($scheduleCode -in 0, 1115, 1190, 1460) { $State.Countdown = $true }
-        if ($scheduleCode -eq 0) { $State.Deadline = $scheduleStarted + ([long]$seconds * $clockRate) }
+        if ($schedule.Pending) { $State.Countdown = $true }
+        if ($schedule.Timed) { $State.Deadline = $scheduleStarted + ([long]$seconds * $clockRate) }
     }
 
     if ($null -ne $State.Deadline) {
         $remaining = [Math]::Ceiling(($State.Deadline - [Diagnostics.Stopwatch]::GetTimestamp()) / $clockRate)
         if ($remaining -le 0) {
             if (-not $settings.DRY_RUN) {
-                Write-WatchdogEvent 'Shutdown deadline reached.'
-                exit 64
+                Complete-WatchdogShutdown
             }
             Write-WatchdogEvent 'Dry run: shutdown deadline reached. Monitoring continues.'
             $State.ShutdownExpired = $true
@@ -532,6 +574,7 @@ function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
     if ($null -ne $State.Deadline) { $interval = [Math]::Min($interval, [Math]::Max(0, $remaining)) }
     return [int]$interval
 }
+# END PORTABLE MONITOR
 
 function Assert-WatchdogState($State) {
     if ($State -isnot [hashtable] -or $State.Settings -isnot [Collections.IDictionary] -or

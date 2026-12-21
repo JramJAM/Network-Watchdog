@@ -20,7 +20,8 @@ try {
     [void][IO.Directory]::CreateDirectory($watchdogDirectory)
     foreach ($functionName in 'Write-WatchdogEvent','Get-WatchdogCheck','Initialize-WatchdogWorker',
         'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse','Install-WatchdogStartupCopy','Test-WatchdogRetry',
-        'Assert-WatchdogState') {
+        'Assert-WatchdogState','Wait-WatchdogDelay','Assert-WatchdogWorker','Exit-WatchdogGate',
+        'Initialize-WatchdogShutdown','Start-WatchdogShutdown','Stop-WatchdogShutdown','Complete-WatchdogShutdown') {
         $definition = $code.Ast.Find({
             param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
