@@ -198,6 +198,7 @@ namespace WatchdogAppearance {
         private readonly Dictionary<Control, Rectangle> bounds = new Dictionary<Control, Rectangle>();
         private Font body, heading, section, emphasis, mono, hint;
         private int lastDpi;
+        private bool compact;
         private float lastScale;
         private Rectangle lastWork;
 
@@ -218,12 +219,16 @@ namespace WatchdogAppearance {
             float scale = textScale * dpi / 96f;
             var work = Screen.FromControl(form).WorkingArea;
             bool rescale = body == null || lastDpi != dpi || lastScale != textScale || body.Name != family;
-            if (!rescale && work == lastWork) return;
+            var picker = form as ThemePicker;
+            bool empty = picker != null && picker.Controls["ThemeList"].Controls.Count == 1;
+            if (!rescale && work == lastWork && compact == empty) return;
+            compact = empty;
             lastWork = work;
             form.AutoScrollPosition = Point.Empty;
             form.AutoScrollMinSize = Size.Empty;
             form.AutoScroll = false;
-            var desired = new Size((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale));
+            var logical = compact ? new Size(640, 190) : size;
+            var desired = new Size((int)Math.Ceiling(logical.Width * scale), (int)Math.Ceiling(logical.Height * scale));
             int maxWidth = Math.Max(1, work.Width - form.Width + form.ClientSize.Width);
             int maxHeight = Math.Max(1, work.Height - form.Height + form.ClientSize.Height);
             int scrollWidth = desired.Height > maxHeight ? SystemInformation.VerticalScrollBarWidth : 0;
@@ -269,11 +274,11 @@ namespace WatchdogAppearance {
                     lastDpi = dpi;
                     lastScale = textScale;
                 }
-                var picker = form as ThemePicker;
                 if (picker != null) {
+                    if (compact && maxWidth < 640*scale) desired.Height = (int)(300*scale);
                     picker.MinimumSize = Size.Empty;
                     picker.ClientSize = new Size(Math.Min(desired.Width, maxWidth), Math.Min(desired.Height, maxHeight));
-                    picker.MinimumSize = new Size(Math.Min(picker.Width, (int)(336*scale) + work.Width - maxWidth),
+                    picker.MinimumSize = new Size(Math.Min(picker.Width, (int)((compact ? 580 : 336)*scale) + work.Width - maxWidth),
                         Math.Min(picker.Height, (int)(300*scale) + work.Height - maxHeight));
                     picker.Arrange();
                 } else {
@@ -300,7 +305,7 @@ namespace WatchdogAppearance {
         }
     }
 
-    // Keep the heading and Done action outside the scrolling options.
+    // Keep the heading and both actions outside the scrolling options.
     public sealed class ThemePicker : Form {
         protected override void OnResize(EventArgs e) {
             base.OnResize(e);
@@ -315,12 +320,16 @@ namespace WatchdogAppearance {
             int w = ClientSize.Width, h = ClientSize.Height;
             bool narrow = w < px(520);
             int x = px(narrow ? 12 : 24);
-            int top = px(narrow ? 79 : 60), footer = px(58);
+            bool stack = w < px(570);
+            int top = px(narrow ? 79 : 60), footer = px(stack ? 94 : 58);
             Controls["GalleryHeading"].SetBounds(x, px(narrow ? 6 : 14), px(160), px(34));
             int start = narrow ? x : x + px(164);
             Controls["GalleryHint"].SetBounds(start, px(narrow ? 38 : 15), w - start - x, px(34));
             list.SetBounds(x, top, w - x - px(8), Math.Max(1, h - top - footer));
-            Controls["GalleryNotice"].SetBounds(x, h - footer, w - 2*x - px(102), footer);
+            int manageLeft = w - x - px(280);
+            Controls["GalleryNotice"].SetBounds(x, h - footer, stack ? w - 2*x : manageLeft - x - px(12),
+                stack ? px(36) : footer);
+            Controls["ManageThemes"].SetBounds(manageLeft, h - px(48), px(180), px(36));
             Controls["DoneTheme"].SetBounds(w - x - px(90), h - px(48), px(90), px(36));
         }
     }
@@ -381,7 +390,14 @@ namespace WatchdogAppearance {
             Reflow();
         }
 
-        private void Reflow() {
+        public void ClearOptions() {
+            selected = -1;
+            prefix = "";
+            AutoScrollPosition = Point.Empty;
+            while (Controls.Count > 0) Controls[Controls.Count-1].Dispose();
+        }
+
+        public void Reflow() {
             if (arranging || Controls.Count == 0 || Width < 1) return;
             arranging = true;
             SuspendLayout();

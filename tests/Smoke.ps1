@@ -15,7 +15,7 @@ if (!$launcher.Contains('%~dp0src\watchdog-settings.ps1') -or !$launcher.Contain
     !$launcher.Contains('if /i "%~nx0"=="settings.bat" set "WATCHDOG_EDITOR=%~dp0app\watchdog-settings.ps1"')) {
     throw 'Settings launcher target changed.'
 }
-foreach ($file in 'watchdog-settings.ps1', 'watchdog-theme.ps1', 'watchdog-palettes.ps1') {
+foreach ($file in 'watchdog-settings.ps1', 'watchdog-theme.ps1', 'watchdog-palettes.ps1', 'watchdog-theme-library.ps1') {
     [void][scriptblock]::Create([IO.File]::ReadAllText((Join-Path $src $file)))
 }
 $marker = [regex]::Match($batch, '(?m)^:embedded_supervisor\r?\n')

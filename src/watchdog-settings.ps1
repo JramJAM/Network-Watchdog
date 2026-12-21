@@ -42,6 +42,8 @@ if (!$firstEditor) {
     return
 }
 
+$themeLibraryPath = Join-Path $watchdogDirectory 'themes.local.json'
+Initialize-ThemeLibrary
 $appearancePath = Join-Path $watchdogDirectory 'appearance.txt'
 $savedMode = Get-Content -LiteralPath $appearancePath -Raw -ErrorAction SilentlyContinue
 $script:preferredMode = "$savedMode".Trim()

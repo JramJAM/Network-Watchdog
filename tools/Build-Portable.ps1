@@ -32,7 +32,7 @@ $files = [ordered]@{
     'src/watchdog-theme.ps1' = 'app/watchdog-theme.ps1'
     'src/watchdog-theme.cs' = 'app/watchdog-theme.cs'
     'src/watchdog-palettes.ps1' = 'app/watchdog-palettes.ps1'
-    'assets/modern-color-schemes.json' = 'app/modern-color-schemes.json'
+    'src/watchdog-theme-library.ps1' = 'app/watchdog-theme-library.ps1'
     'README.md' = 'app/README.md'
 }
 $name = 'JAM-Watchdog-build-' + [guid]::NewGuid().ToString('N')

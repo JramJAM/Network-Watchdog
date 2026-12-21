@@ -80,7 +80,8 @@ function Set-ControlAppearance($control, $theme) {
         if ($control.Name -eq 'Divider') { $control.BackColor = $theme.Border }
     }
     if ($control -is [Windows.Forms.TextBoxBase] -or $control -is [Windows.Forms.UpDownBase] -or
-        $control -is [Windows.Forms.ComboBox] -or $control -is [Windows.Forms.ListView]) {
+        $control -is [Windows.Forms.ComboBox] -or $control -is [Windows.Forms.ListView] -or
+        $control -is [Windows.Forms.ListBox]) {
         $control.BackColor = $theme.Input
         if ($theme.Custom) { $control.ForeColor = $theme.Roles.inputText }
         if ($theme.Contrast) { $control.ForeColor = [Drawing.SystemColors]::WindowText }
@@ -111,7 +112,8 @@ function Set-ControlAppearance($control, $theme) {
             $control.HoverInk = [Drawing.Color]::Empty
             $control.PressedInk = [Drawing.Color]::Empty
             $control.FocusInk = $theme.Text
-            $primary = $control -eq $save -or $control.Name -eq 'DoneTheme'
+            $primary = $control -eq $save -or $control.Name -eq 'DoneTheme' -or
+                ($control.Name -eq 'SaveThemes' -and $control.Enabled)
             if (!$primary) {
                 $control.FlatAppearance.BorderColor = $theme.AccentInk
                 $control.ForeColor = $theme.AccentInk

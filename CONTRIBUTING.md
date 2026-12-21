@@ -51,11 +51,19 @@ saved preference. Reopen to confirm that the appearance was restored.
 Windows contrast themes take priority. The standalone monitor needs no
 catalog.
 
-Maintain the catalog independently in this repository.
-Only change it on explicit request. Review
-`assets/modern-color-schemes.json` and `tests/catalog.sha256` together.
-Run the palette and portable checks before committing. Keep the checksum
-with the tests and the JSON with the portable Settings files.
+New profiles have System Default and no custom themes. Choose **Add/Remove
+Themes** to the left of **Done**. Use **Add from JSON** for one or more
+version 2 theme files or collections. Each theme needs a unique lowercase
+ID, a name, a light or dark appearance, five hex colors and the color roles
+used by Settings. See the generated examples in `tests/Palette.ps1`.
+To replace an existing ID, remove its entry before importing the replacement.
+
+Choose **Remove selected** to remove entries, then **Save changes** to
+apply the list. Cancel discards pending changes. Removing the active theme
+restores System Default. Check that switching back to an empty library
+works, the original files remain unchanged and reopening restores the saved
+list. Keep `themes.local.json` in the NetworkWatchdog profile, outside Git
+and portable builds. Run the palette and portable checks before committing.
 
 ## Build and check a portable copy
 
@@ -77,7 +85,7 @@ without starting the monitor. The portable folder has exactly three entries.
 - `settings.bat` is a byte-for-byte copy of the checkout's
   `JAM Network Watchdog Settings.bat`. It opens `app/watchdog-settings.ps1`.
 - `JAM Network Watchdog.bat` is the self-contained monitor for Windows Startup.
-- `app/` holds the runtime files, theme catalog and illustrated manual.
+- `app/` holds the runtime files and illustrated manual.
 
 Extract the whole ZIP into a new folder. A portable Settings shortcut should
 target `JAM Network Watchdog\settings.bat` in that location. See

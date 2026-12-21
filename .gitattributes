@@ -8,5 +8,3 @@ docs/screenshots/*.png binary
 .githooks/* text eol=lf
 .gitattributes text eol=lf
 .gitignore text eol=lf
-assets/modern-color-schemes.json text eol=lf
-tests/catalog.sha256 text eol=lf

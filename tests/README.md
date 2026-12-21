@@ -29,7 +29,7 @@ real network outages, system shutdown or a live update to Windows Startup.
 | Startup | Enable and disable startup in a disposable folder and registry key, protect unrelated files, preserve manual launches and unsaved edits, simulate sign-out without ending a Windows session |
 | AppEditor | Running-app picker with one test process, synthetic file choices, keyboard focus, edit, selection, save, reset and future app fields |
 | Settings | Appearance simulations, text scaling, tab routing, saved history retention, opening cleanup, loopback and cancellation, damaged and older files, backups, unsaved edits, stale writes and canceled live actions |
-| Palette | Catalog approval, toolbar placement, theme selection, saved preferences and contrast overrides |
+| Palette | Generated themes, toolbar and footer layout, single and collection imports, cancellation, removal, saved preferences, damaged files and contrast overrides |
 | Launch | Actual batch entry points, one isolated loopback round without Startup, single editor, accessible Save, reopen and exit |
 | Privacy | Staged and outgoing snapshots, identities, local values, credentials, screenshot approvals and unsafe intermediate commits in a disposable repository |
 | Sync | Offline simulated GitHub metadata and two local repositories, reviewed ranges, safe fast-forwards, destination checks, divergence, tag preservation and privacy |
