@@ -1,2 +1,4 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 exec powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .githooks/check-privacy.ps1

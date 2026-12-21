@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Exercise both entry points of this checkout or its freshly extracted package.
 param([string]$PortableFolder)
 $ErrorActionPreference = 'Stop'

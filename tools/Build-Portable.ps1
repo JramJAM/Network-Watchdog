@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Build locally. This script never tags, uploads, or replaces an existing file.
 [CmdletBinding(DefaultParameterSetName = 'Release')]
 param(
@@ -33,6 +35,7 @@ $files = [ordered]@{
     'src/watchdog-theme.cs' = 'app/watchdog-theme.cs'
     'src/watchdog-palettes.ps1' = 'app/watchdog-palettes.ps1'
     'src/watchdog-theme-library.ps1' = 'app/watchdog-theme-library.ps1'
+    'LICENSE' = 'app/LICENSE'
     'README.md' = 'app/README.md'
 }
 $name = 'JAM-Watchdog-build-' + [guid]::NewGuid().ToString('N')

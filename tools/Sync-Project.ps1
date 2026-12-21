@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Run from the project root before a task. Supply both reviewed commit IDs
 # after testing to publish only that exact range. Never stage files here.
 param([string]$ReviewedBase, [string]$ReviewedHead)

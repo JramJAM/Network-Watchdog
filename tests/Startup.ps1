@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Run in a fresh Windows PowerShell 5.1 STA. Only a disposable registry key,
 # simulated Startup folder and fake sign-out callback may reach these controls.
 $ErrorActionPreference = 'Stop'

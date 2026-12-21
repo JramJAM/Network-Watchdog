@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Open only Settings, with a private profile and no Startup check.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms

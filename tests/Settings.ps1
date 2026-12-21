@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Launch Settings in fresh processes with isolated profiles. Never start the monitor.
 param([ValidateSet('Damaged', 'Legacy')][string]$Scenario)
 $ErrorActionPreference = 'Stop'

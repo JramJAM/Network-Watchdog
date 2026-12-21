@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-FileCopyrightText: 2026 JramJAM
+rem SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 setlocal EnableExtensions DisableDelayedExpansion
 title JAM Network Watchdog Settings
 set "WATCHDOG_EDITOR=%~dp0src\watchdog-settings.ps1"

@@ -62,7 +62,7 @@ and extracting a new version leaves existing Startup copies in place.
    and `app/`. Verify that `settings.bat` matches the reviewed
    `JAM Network Watchdog Settings.bat` byte for byte and opens
    `app/watchdog-settings.ps1` directly. Check `app/` for the four PowerShell
-   scripts (including `watchdog-theme-library.ps1`), C# helper, `README.md` and
+   scripts (including `watchdog-theme-library.ps1`), C# helper, `LICENSE`, `README.md` and
    referenced screenshots. Exclude all theme catalogs and user profile files.
    The `-TestWorkingTree` build option is for local tests only.
 4. Extract that exact ZIP outside the checkout. Test clean startup and a
@@ -93,7 +93,9 @@ retain recovery materials until resolved.
 Compare the candidate to the previous distinct published release for the
 notes, including earlier changes that day. Include verified upgrade steps,
 the exact downloadable filename, prerequisites, extraction instructions and
-the path to `app/README.md`. Check the public URL, title, tag target, notes,
+the paths to `app/README.md` and `app/LICENSE`. Link to the source tree at the exact
+release tag and verify that both GitHub source archives include the license.
+Check the public URL, title, tag target, notes,
 asset name and uploaded digest against the tested ZIP. Confirm that unrelated
 assets are intact. Clean up temporary downloads and staging areas and verify
 cleanup after successful publication or recovery.

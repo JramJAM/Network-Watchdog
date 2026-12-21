@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Read personalization through Windows APIs in the settings UI's STA.
 Add-Type -Path (Join-Path $PSScriptRoot 'watchdog-theme.cs') -ReferencedAssemblies System.Drawing,System.Windows.Forms
 $windowsUI = [Windows.UI.ViewManagement.UISettings,Windows.UI.ViewManagement,ContentType=WindowsRuntime]::new()

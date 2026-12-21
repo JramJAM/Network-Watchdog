@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Load only named functions. No live monitor, real Startup folder or external host.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot

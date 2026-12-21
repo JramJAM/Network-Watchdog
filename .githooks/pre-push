@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Git passes the resolved push URL as the second argument.
 case "$2" in
     https://github.com/JramJAM/Network-Watchdog|https://github.com/JramJAM/Network-Watchdog.git|git@github.com:JramJAM/Network-Watchdog.git) ;;

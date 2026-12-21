@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Run in a fresh Windows PowerShell 5.1 process. All Git traffic is local.
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot

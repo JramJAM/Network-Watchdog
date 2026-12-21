@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Offline ZIP checks. -Launch also runs the UI and isolated monitor check.
 param([string]$PreviousZip, [string]$ReviewedCommit, [switch]$Launch)
 $ErrorActionPreference = 'Stop'
@@ -65,13 +67,26 @@ function Assert-PortableRoot([string]$folder) {
 }
 
 function Assert-PackageContents($Archive, $Destination) {
-    $expected = @("$product.bat", 'settings.bat', 'app/README.md',
+    $expected = @("$product.bat", 'settings.bat', 'app/LICENSE', 'app/README.md',
         'app/watchdog-settings.ps1', 'app/watchdog-theme.cs', 'app/watchdog-theme.ps1',
         'app/watchdog-palettes.ps1', 'app/watchdog-theme-library.ps1')
     [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)
     $folder = Join-Path $Destination $product
     $app = Join-Path $folder 'app'
     $manual = [IO.File]::ReadAllText((Join-Path $app 'README.md'))
+    $root = Split-Path -Parent $PSScriptRoot
+    foreach ($entry in $expected) {
+        $inputPath = switch ($entry) {
+            'settings.bat' { "$product Settings.bat" }
+            'app/LICENSE' { 'LICENSE' }
+            'app/README.md' { 'README.md' }
+            default { $entry -replace '^app/', 'src/' }
+        }
+        $original = Get-FileHash -LiteralPath (Join-Path $root $inputPath)
+        if ((Get-FileHash -LiteralPath (Join-Path $folder $entry)).Hash -ne $original.Hash) {
+            throw "The packaged file differs from the original: $entry"
+        }
+    }
     $images = [regex]::Matches($manual, '!\[[^\]\r\n]*\]\((docs/screenshots/[A-Za-z0-9_-]+\.png)\)')
     if (!$images.Count) { throw 'The extracted manual needs local screenshots.' }
     foreach ($reference in $images) {

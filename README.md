@@ -183,3 +183,17 @@ Watchdog's own countdown can continue after Windows cancels the shutdown. If the
 | **Saved settings could not be read** | Watchdog shows dry-run defaults. Saving a repair creates a local recovery copy. Keep a private backup of `settings.json` too. Re-enter your devices and apps, review the actions, save and reopen Settings to verify them. |
 | **Older app groups unavailable** | Watchdog switches to dry run. Choose the apps again, check your hosts and save the updated list. |
 | An app stayed open | Check for `live` in the latest start entry. Compare the checked file name with **Task Manager** → **Details** and look for errors in **Event history**. |
+
+## License
+
+Copyright (C) 2026 JramJAM
+
+JAM Network Watchdog is source-available under [MIT + Commons Clause](LICENSE). The MIT License is subject to the Commons Clause v1.0.
+
+You can use the software personally or within a business, study and modify the source, and freely share original or modified copies, including forks and derivative works. Include the copyright, MIT permission notice and Commons Clause notice with copies or substantial portions of the software.
+
+You may not sell the software as defined by the [Commons Clause](https://commonsclause.com/). This includes charging others for a product or service whose value comes entirely or substantially from the software's functionality. The software comes without warranty.
+
+Earlier versions remain subject to the terms under which you received them.
+
+The portable ZIP includes the license in `app/LICENSE`. The two batch files and the PowerShell and C# files in `app/` are the source code that runs the application. For the complete project, including build scripts and tests, open the [releases page](https://github.com/JramJAM/Network-Watchdog/releases) and select **Source code (zip)** under the release that matches your download.

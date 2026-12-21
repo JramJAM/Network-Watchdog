@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-FileCopyrightText: 2026 JramJAM
+rem SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 setlocal EnableExtensions DisableDelayedExpansion
 
 if /i "%~1"=="supervised" goto worker

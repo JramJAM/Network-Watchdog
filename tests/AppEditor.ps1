@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Exercise the Settings form in a fresh Windows PowerShell 5.1 STA.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Only copy the theme data the editor uses. Never write to an imported file.
 function ConvertFrom-WatchdogThemeJson([string]$text) {
     $document = ConvertFrom-Json -InputObject $text -ErrorAction Stop

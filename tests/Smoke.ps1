@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Run in a fresh Windows PowerShell 5.1 process with -STA.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot

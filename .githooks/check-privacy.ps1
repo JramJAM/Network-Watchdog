@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Inspect Git objects, never execute staged code or print private matches.
 param([string]$Range)
 $ErrorActionPreference = 'Stop'

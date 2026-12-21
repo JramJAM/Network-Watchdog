@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 . (Join-Path $PSScriptRoot 'watchdog-theme-library.ps1')
 $script:palettes = [ordered]@{}
 
