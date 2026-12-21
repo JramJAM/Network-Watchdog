@@ -32,7 +32,7 @@ saves an isolated profile, then checks the new reader and the saved files.
 For later releases also test an upgrade from the latest distinct published
 ZIP. Check the actual layout and checksum before adapting the fixture.
 
-At the next requested release, update the public manual and screenshots
+For each requested release, review the public manual and screenshots
 before choosing the reviewed commit. Explain how to extract the entire ZIP
 into a new folder and point existing Settings shortcuts to the new
 `JAM Network Watchdog\settings.bat`. Keep the old folder until the user has
@@ -72,6 +72,21 @@ and extracting a new version leaves existing Startup copies in place.
    that the candidate supports it. Older monitors can start real monitoring
    even with an unrecognized argument. Never run a live monitor during tests.
    Keep personal settings and any Startup copies untouched.
+
+## Build both downloads
+
+The Windows builder produces an intermediate ZIP. Include `-Windows-`
+before the date for publication. The upgrade test also accepts the verified
+20261219 ZIP and checks importing its former collection and keeping retention.
+
+On Linux, stage the same reviewed commit with `tools/build_linux.py` in
+an empty directory. Include only the executable and `app/` at the root of
+`JAM Network Watchdog/`. The offline manual, license and all referenced
+screenshots belong inside `app/`. From the staging parent create the
+archive with `tar --owner=0 --group=0 --numeric-owner -czf "JAM Network Watchdog-Linux-YYYYMMDD.tar.gz" "JAM Network Watchdog"`.
+Verify executable permissions, the exact file list and SHA-256, then
+extract in a fresh location and run the isolated [Linux checks](Linux.md).
+Publish both assets together and verify the filenames GitHub stores.
 
 ## Publication and recovery
 

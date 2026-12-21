@@ -59,6 +59,20 @@ $probe.Add_Tick({
             3 {
                 Save-SettingsView 'event-history.png'
                 $probe.Stop()
+                $galleryTimer = [Windows.Forms.Timer]@{ Interval = 400 }
+                $galleryTimer.Add_Tick({
+                    $galleryTimer.Stop()
+                    $popup = [Windows.Forms.Application]::OpenForms['ThemePicker']
+                    try {
+                        if (!$popup) { throw 'Missing gallery.' }
+                        $form = $popup
+                        $popup.ClientSize = [Drawing.Size]::new(760,440)
+                        Save-SettingsView 'theme-gallery.png'
+                    } catch { $capture.Error = $_ }
+                    finally { if ($popup) { $popup.Close() } }
+                })
+                try { $galleryTimer.Start(); $paletteButton.PerformClick() }
+                finally { $galleryTimer.Dispose() }
                 $close.PerformClick()
             }
         }
@@ -77,13 +91,31 @@ try {
     . ([scriptblock]::Create($block.Groups[1].Value))
     if ($watchdogDirectory -ne (Join-Path $sandbox 'NetworkWatchdog')) { throw 'Unsafe profile path.' }
     [void][IO.Directory]::CreateDirectory($watchdogDirectory)
+    # Show a small synthetic theme collection in the private gallery.
+    $samples = @(foreach ($kind in 'light','dark') {
+        $colors = if ($kind -eq 'light') { @('#FBF8EE','#24353E','#006452','#E5F4EF','#53756B') }
+            else { @('#162236','#F3F6FC','#99CEFF','#263C59','#A3B9CE') }
+        [ordered]@{
+            schemaVersion = 2; id = "example-$kind"; name = "Example $kind"
+            description = 'Imported sample theme.'; appearance = $kind
+            swatches = [ordered]@{ bg=$colors[0]; fg=$colors[1]; action=$colors[2]; field=$colors[3]; border=$colors[4] }
+            roles = @{
+                appBackground='bg'; surface='bg'; primaryText='fg'; secondaryText='fg'; selectedBorder='action'
+                controlBorder='border'; inputBackground='field'; inputText='fg'; primaryAction='action'; onPrimaryAction='bg'
+                focusIndicator='action'; disabledText='fg'; selectedBackground='action'; selectedForeground='bg'
+                primaryHover='action'; onPrimaryHover='bg'; primaryPressed='bg'; onPrimaryPressed='action'
+            }
+        }
+    })
+    [IO.File]::WriteAllText((Join-Path $watchdogDirectory 'themes.local.json'),
+        (ConvertTo-Json -InputObject @{schemaVersion=2; themes=$samples} -Depth 6))
     $example = Read-WatchdogSettings
     $example.CLOSE_APPS = @(@{ Image = 'Example Player.exe'; Enabled = $true }, @{ Image = 'Example Editor.exe'; Enabled = $false })
     [IO.File]::WriteAllText($settingsPath, ($example | ConvertTo-Json -Depth 4))
     # Generate the history through the real event writer with simulated replies.
     $code = [scriptblock]::Create(($batch -split '(?m)^:embedded_supervisor\r?\n',2)[1])
     foreach ($functionName in 'Initialize-WatchdogWorker','Write-WatchdogEvent','Get-WatchdogCheck',
-        'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse') {
+        'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse','Exit-WatchdogGate','Assert-WatchdogWorker') {
         $definition = $code.Ast.Find({
             param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName

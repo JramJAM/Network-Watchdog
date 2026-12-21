@@ -3,6 +3,7 @@
 """Stage the native Linux launcher and the same core used by Windows Startup."""
 import argparse
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -52,7 +53,16 @@ def build(output):
             (app / module).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         (app / "shared.ps1").write_text(shared_source(), encoding="utf-8")
         shutil.copyfile(ROOT / "LICENSE", app / "LICENSE")
-        shutil.copyfile(ROOT / "docs/Linux.md", app / "Linux.md")
+        manual = ROOT / "README.md"
+        screenshots = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", manual.read_text(encoding="utf-8"))
+        if not screenshots:
+            raise ValueError("Missing manual screenshots.")
+        (app / "docs/screenshots").mkdir(parents=True)
+        for path in screenshots:
+            if not re.fullmatch(r"docs/screenshots/[A-Za-z0-9_-]+\.png", path):
+                raise ValueError("Unexpected screenshot path.")
+            shutil.copyfile(ROOT / path, app / path)
+        shutil.copyfile(manual, app / "README.md")
         launcher = staging / PRODUCT
         launcher.write_text((ROOT / "src/linux/launch.sh").read_text(), encoding="utf-8")
         launcher.chmod(0o755)

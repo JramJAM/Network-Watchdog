@@ -10,6 +10,8 @@ import sys
 
 OWNER = "JramJAM <49222146+JramJAM@users.noreply.github.com>"
 PICTURES = {
+    "docs/screenshots/linux-monitoring.png": "53c6748b329c3bfa2fbedbc2ff25481a151b8dcb",
+    "docs/screenshots/theme-gallery.png": "bee650cfa937551ba8546284cbfaac2a9d3e58d8",
     "docs/screenshots/watchdog-monitoring.png": "eea74f86f07e0f76ab843d27278383e628214c4c",
     "docs/screenshots/watchdog-failure-response.png": "b337616c56bef6e7f8adcdb82b33d090c96c0936",
     "docs/screenshots/watchdog-event-history.png": "e4d4ead96651311c6f6431ea39a7a7bc764c7582",

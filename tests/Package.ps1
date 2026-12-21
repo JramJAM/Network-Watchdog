@@ -28,21 +28,38 @@ function Get-ConfigurationBlock([string]$Folder) {
 function Write-PreviousProfile {
     # Only execute reviewed functions from the exact historical asset.
     $digest = '2bc3d49eddc94490c35b75578f56c1e54a3415ddb1db00e423adb3b089d44a11'
+    $latest = '22ad87fb650070e98003756c5d272fb05ff2a8a7c179b8c2f6676eddec4684c4'
     $old = Join-Path $sandbox 'previous'
     $copy = Join-Path $sandbox 'previous.zip'
     Copy-Item -LiteralPath $PreviousZip -Destination $copy
-    if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $digest) {
-        throw 'Expected the reviewed JAM-Network-Watchdog-12122026.zip checksum.'
-    }
+    $checksum = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
+    if ($checksum -notin $digest, $latest) { throw 'Unrecognized previous Watchdog ZIP.' }
     [IO.Compression.ZipFile]::ExtractToDirectory($copy, $old)
+    if ($checksum -eq $latest) { $old = Join-Path $old $product }
     . (Get-ConfigurationBlock $old)
     if ($settingsPath -ne $fixture) { throw 'Unexpected previous profile path.' }
-    $text = [IO.File]::ReadAllText((Join-Path $old 'data\watchdog-settings.ps1'))
-    $writer = ([scriptblock]::Create($text)).Ast.Find({
-        param($node)
-        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Write-SettingsFile'
-    }, $false)
-    . ([scriptblock]::Create($writer.Extent.Text))
+    $relative = if ($checksum -eq $latest) { 'app/watchdog-settings.ps1' } else { 'data/watchdog-settings.ps1' }
+    $text = [IO.File]::ReadAllText((Join-Path $old $relative))
+    $ast = ([scriptblock]::Create($text)).Ast
+    $functions = @('Write-SettingsFile')
+    if ($checksum -eq $latest) {
+        $functions += @('Get-ContentFingerprint','Get-SettingsRevision')
+        $editorState = @{ Revision = ''; Recover = $false }
+        $catalog = Join-Path $old 'app/modern-color-schemes.json'
+        . (Join-Path $moved 'app/watchdog-theme-library.ps1')
+        $pending = [ordered]@{}
+        if ((Import-ThemeFiles $pending @($catalog)) -ne 0 -or $pending.Count -ne 22) {
+            throw 'Cannot import the previous bundled collection.'
+        }
+    }
+    foreach ($name in $functions) {
+        $function = $ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+        }, $false)
+        if (!$function) { throw 'Missing previous settings function.' }
+        . ([scriptblock]::Create($function.Extent.Text))
+    }
     $values = Read-WatchdogSettings
     $values.TARGETS = '127.0.0.1 localhost'
     $values.FAILURE_RULE = 'Required'
@@ -51,6 +68,11 @@ function Write-PreviousProfile {
     $values.LOCK_WORKSTATION = $false
     $values.SCHEDULE_SHUTDOWN = $false
     $values.CLOSE_APPS = @(@{ Image = "Sample $([char]0x03A9).exe"; Enabled = $false })
+    if ($checksum -eq $latest) {
+        $watchdogDefaults.HISTORY_DAYS = 7
+        $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
+        $values.HISTORY_DAYS = 3
+    }
     Write-SettingsFile $settingsPath ((ConvertTo-WatchdogSettings $values) | ConvertTo-Json -Depth 4)
     Write-SettingsFile $eventPath 'Sample event'
     Write-SettingsFile (Join-Path $watchdogDirectory 'appearance.txt') 'System'
@@ -161,7 +183,11 @@ try {
         Write-PreviousProfile
         $before = Get-FileHash -LiteralPath $settingsPath, $eventPath, (Join-Path $watchdogDirectory 'appearance.txt')
         . (Get-ConfigurationBlock $moved)
+        $watchdogDefaults.HISTORY_DAYS = 7
+        $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
         $loaded = Read-WatchdogSettings
+        $expectedDays = if (Test-Path (Join-Path $sandbox "previous/$product/app/modern-color-schemes.json")) { 3 } else { 7 }
+        if ($loaded.HISTORY_DAYS -ne $expectedDays) { throw 'Unexpected retention period.' }
         if (!$loaded.DRY_RUN -or $loaded.TARGETS -ne '127.0.0.1 localhost' -or $loaded.FAILURE_RULE -ne 'Required' -or
             $loaded.REQUIRED_HOSTS -ne 'localhost' -or $loaded.MAX_FAILS -ne 7 -or $loaded.LOCK_WORKSTATION -or
             $loaded.SCHEDULE_SHUTDOWN -or $loaded.CLOSE_APPS.Count -ne 1 -or $loaded.CLOSE_APPS[0].Enabled -or
@@ -169,7 +195,7 @@ try {
         foreach ($file in $before) {
             if ((Get-FileHash -LiteralPath $file.Path).Hash -ne $file.Hash) { throw 'Upgrade modified a profile file.' }
         }
-        'PASS: verified 12122026 ZIP, previous settings writer, moved reader and preserved files.'
+        'PASS: verified prior ZIP, previous settings writer, moved reader and preserved files.'
     }
     "PASS: $product-$date.zip, exact layout, images, defaults, collision protection. SHA256 $($result.SHA256)"
 } finally {

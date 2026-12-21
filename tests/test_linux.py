@@ -63,10 +63,18 @@ class LinuxTests(unittest.TestCase):
     def test_relocated_distribution_and_safe_check(self):
         self.assertEqual({entry.name for entry in self.staged.iterdir()}, {build_linux.PRODUCT, "app"})
         files = {entry.name for entry in profiles.APP.iterdir()}
-        self.assertEqual(files, {*build_linux.MODULES, "shared.ps1", "LICENSE", "Linux.md"})
+        self.assertEqual(files, {*build_linux.MODULES, "shared.ps1", "LICENSE", "README.md", "docs"})
+        manual = (profiles.APP / "README.md").read_text()
+        self.assertEqual(manual, (ROOT / "README.md").read_text())
+        images = list((profiles.APP / "docs/screenshots").glob("*.png"))
+        self.assertTrue(images)
+        for image in images:
+            self.assertIn("docs/screenshots/" + image.name, manual)
+            self.assertEqual(image.read_bytes(), (ROOT / "docs/screenshots" / image.name).read_bytes())
         self.assertTrue(os.access(profiles.LAUNCHER, os.X_OK))
         for path in [profiles.LAUNCHER, *profiles.APP.iterdir()]:
-            self.assertNotIn(b"\r", path.read_bytes())
+            if path.is_file():
+                self.assertNotIn(b"\r", path.read_bytes())
         result = subprocess.run([profiles.LAUNCHER, "--check"], capture_output=True, timeout=40)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b"PASS:", result.stdout)
