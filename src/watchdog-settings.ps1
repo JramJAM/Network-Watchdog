@@ -12,12 +12,9 @@ try {
     $config = [regex]::Match($source, '(?ms)^# BEGIN WATCHDOG CONFIGURATION\r?\n(.*?)^# END WATCHDOG CONFIGURATION\s*$')
     if (!$config.Success) { throw 'Missing settings definitions.' }
     . ([scriptblock]::Create($config.Groups[1].Value))
-# BEGIN PORTABLE HISTORY
     # Retention is an editor preference, independent of live monitoring actions.
     $watchdogDefaults.HISTORY_DAYS = 7
     $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
-# END PORTABLE HISTORY
-
 } catch {
     if ($MyInvocation.InvocationName -eq '.') { throw }
     [void][Windows.Forms.MessageBox]::Show(

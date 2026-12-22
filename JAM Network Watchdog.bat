@@ -71,8 +71,7 @@ $startupDisabledPath = Join-Path $watchdogDirectory 'startup-disabled.flag'
 $settingsPath = Join-Path $watchdogDirectory 'settings.json'
 $eventPath = Join-Path $watchdogDirectory 'watchdog-events.log'
 $legacyAppsPath = Join-Path $watchdogDirectory 'legacy-apps.json'
-# BEGIN PORTABLE DEFAULTS
-$shutdownAction = 'forced shutdown'
+# BEGIN WATCHDOG DEFAULTS
 $failureRules = [ordered]@{
     Any = 'Any monitored host reaches the threshold'
     All = 'All monitored hosts reach the threshold'
@@ -117,7 +116,7 @@ function ConvertTo-WatchdogHosts([string]$Text) {
     }
     return $names
 }
-# END PORTABLE DEFAULTS
+# END WATCHDOG DEFAULTS
 
 function Test-WatchdogImage($Name) {
     return $Name -is [string] -and $Name.Length -le 255 -and
@@ -156,7 +155,7 @@ function ConvertTo-WatchdogApps($Apps) {
     }
 }
 
-# BEGIN PORTABLE VALIDATION
+# BEGIN WATCHDOG VALIDATION
 function ConvertTo-WatchdogSettings([Collections.IDictionary]$Values) {
     $result = [ordered]@{}
     if ($Values.TARGETS -isnot [string]) { throw 'Enter a list of hosts.' }
@@ -199,7 +198,7 @@ function ConvertTo-WatchdogSettings([Collections.IDictionary]$Values) {
     $result.CLOSE_APPS = @(ConvertTo-WatchdogApps $result.CLOSE_APPS)
     return $result
 }
-# END PORTABLE VALIDATION
+# END WATCHDOG VALIDATION
 
 function Read-WatchdogSettings {
     $script:missingAppGroups = $false
@@ -262,7 +261,6 @@ function Exit-WatchdogGate($gate) {
     $gate.Dispose()
 }
 
-# BEGIN PORTABLE EVENTS
 function Write-WatchdogEvent([string]$Message, [string]$ConsoleDetail) {
     $stamp = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm:ss zzz', [Globalization.CultureInfo]::InvariantCulture)
     $line = "$stamp  $Message"
@@ -283,7 +281,6 @@ function Write-WatchdogEvent([string]$Message, [string]$ConsoleDetail) {
         Write-Warning 'Could not write event history. Check local storage and account permissions.'
     }
 }
-# END PORTABLE EVENTS
 
 function Test-WatchdogReply([string]$Name) {
     $ping = [Net.NetworkInformation.Ping]::new()
@@ -295,7 +292,7 @@ function Test-WatchdogReply([string]$Name) {
     finally { $ping.Dispose() }
 }
 
-# BEGIN PORTABLE PROBES
+# BEGIN WATCHDOG PROBES
 function Get-WatchdogCheck($Settings, [hashtable]$Failures, [string[]]$Names, [string[]]$RecoveryHosts) {
     $failed = [Collections.Generic.List[string]]::new()
     $recovered = $true
@@ -332,7 +329,7 @@ function Get-WatchdogCheck($Settings, [hashtable]$Failures, [string[]]$Names, [s
         AllHostsReplied = $allHostsReplied
     }
 }
-# END PORTABLE PROBES
+# END WATCHDOG PROBES
 
 function Get-WatchdogAppMatches($Processes, [string[]]$Images, [int[]]$WatchdogIds) {
     # Match a single snapshot literally, including names containing brackets.
@@ -404,7 +401,7 @@ function Invoke-WatchdogCommand([string]$FileName, [string]$Arguments) {
     finally { if ($process) { $process.Dispose() } }
 }
 
-# Windows integration. The portable state machine owns countdown and retry decisions.
+# Windows worker and shutdown operations used by the monitoring loop.
 function Wait-WatchdogDelay([int]$Seconds) {
     if ($workerProcess.WaitForExit(1000 * $Seconds)) { exit 1 }
 }
@@ -450,7 +447,7 @@ function Complete-WatchdogShutdown {
     exit 64
 }
 
-# BEGIN PORTABLE MONITOR
+# BEGIN WATCHDOG MONITOR
 function Initialize-WatchdogWorker([string]$Mode) {
     try {
         if ($checkOnly) {
@@ -542,7 +539,7 @@ function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
         $scheduleStarted = [Diagnostics.Stopwatch]::GetTimestamp()
         if ($settings.DRY_RUN) {
             $schedule = @{ Pending = $true; Timed = $true }
-            Write-WatchdogEvent "Dry run: would schedule a $shutdownAction in $($settings.SHUTDOWN_DELAY_MINUTES) minutes."
+            Write-WatchdogEvent "Dry run: would schedule a forced shutdown in $($settings.SHUTDOWN_DELAY_MINUTES) minutes."
         } else {
             $schedule = Start-WatchdogShutdown $seconds $settings.SHUTDOWN_DELAY_MINUTES
         }
@@ -574,7 +571,7 @@ function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
     if ($null -ne $State.Deadline) { $interval = [Math]::Min($interval, [Math]::Max(0, $remaining)) }
     return [int]$interval
 }
-# END PORTABLE MONITOR
+# END WATCHDOG MONITOR
 
 function Assert-WatchdogState($State) {
     if ($State -isnot [hashtable] -or $State.Settings -isnot [Collections.IDictionary] -or

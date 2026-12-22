@@ -9,6 +9,4 @@ docs/screenshots/*.png binary
 .gitattributes text eol=lf
 .gitignore text eol=lf
 LICENSE text eol=lf
-src/linux/* text eol=lf
 tests/*.py text eol=lf
-tools/build_linux.py text eol=lf

@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026 JramJAM
 # SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 # Only copy the theme data the editor uses. Never write to an imported file.
-# BEGIN PORTABLE THEMES
 function ConvertFrom-WatchdogThemeJson([string]$text) {
     $document = ConvertFrom-Json -InputObject $text -ErrorAction Stop
     if ($document -isnot [pscustomobject] -or $document.schemaVersion -ne 2) { throw 'Expected a version 2 theme or collection.' }
@@ -47,7 +46,6 @@ function ConvertFrom-WatchdogThemeJson([string]$text) {
     }
     return $result
 }
-# END PORTABLE THEMES
 
 function Get-ThemeLibraryText {
     try { return [IO.File]::ReadAllText($themeLibraryPath) }

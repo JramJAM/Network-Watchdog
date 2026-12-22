@@ -31,21 +31,14 @@ read-only review, skip all synchronization and Git changes.
   loopback or simulations and disposable profiles. Never change actual
   Startup files, lock the PC, end apps, interrupt monitoring or request a
   real shutdown. Never assume an older launcher supports `--check`.
-- Keep Windows data in `%LOCALAPPDATA%\NetworkWatchdog` and Linux data in
-  the XDG configuration and data directories under `NetworkWatchdog/`. New profiles
+- Keep personal data in `%LOCALAPPDATA%\NetworkWatchdog`. New profiles
   use loopback, no required hosts, no apps and dry run. Never print or track
   real hosts, selected process names, legacy group IDs, logs or settings,
   even in tests. Review for values from other machines. Only add screenshots
   after visual and metadata inspection. Pin each reviewed relative path and
   `git hash-object` ID in the privacy hook, retaining historical pairs.
-- On Linux follow [the build and test guide](docs/Linux.md). Preserve
-  the portable sections in the batch and Settings scripts. Keep GTK and
-  desktop integrations in `src/linux/`. Stage `dist/linux/JAM Network Watchdog/`
-  with the executable `JAM Network Watchdog` and lowercase `app/`. The
-  default launcher opens Settings. Use only the isolated `--check` and
-  simulated monitor tests during development. Keep Windows Startup and
-  Linux autostart separate.
-- On Windows Watchdog has an approved exception to the two-item portable layout.
+- Build, test and distribute the application for Windows only.
+  Watchdog has an approved exception to the two-item portable layout.
   Both the staged folder and the extracted ZIP must have exactly three
   entries at the application root, `JAM Network Watchdog.bat`, `settings.bat`
   and `app/`. Preserve that exact case. Keep `JAM Network Watchdog Settings.bat`
@@ -105,7 +98,7 @@ On Windows use the following procedure. On Linux use the shared Linux workflow b
    commits offline. Stop and reassess a changed range, failed check, unsafe
    history or divergence. Never bypass hooks, force a branch or rewrite history.
 
-## Shared Linux workflow
+## Git synchronization from a Linux checkout
 
 For the owner's linked Linux checkout, run these steps automatically on authorized development and synchronization tasks. Skip them for read-only requests. Use the existing Windows procedure on Windows.
 

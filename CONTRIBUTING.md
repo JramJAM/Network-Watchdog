@@ -23,18 +23,9 @@ powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\t
 ```
 
 Run [all Windows checks](tests/README.md) before submitting changes.
-Run the shared rule suite on both platforms using
-`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/Core.ps1`
-on Windows and `pwsh -NoProfile -NonInteractive -File tests/Core.ps1` on Linux.
-
-## Start on Linux
-
-See [Linux setup and isolated tests](docs/Linux.md) for the native GTK
-editor, PowerShell runtime, offline build and desktop integrations.
-Use `/usr/bin/python3 -I -B tools/build_linux.py` from the repository root.
-The builder extracts the same marked PowerShell functions Windows runs.
-Change those functions at their source and run both sets of tests.
-For the Linux privacy guard, run `python3 -I -B tests/test_linux_privacy.py -v`
+The application targets Windows only. The repository also has a privacy
+guard for contributors who use Git on Linux. For changes to that guard,
+run `python3 -I -B tests/test_linux_privacy.py -v`
 with Git and Python 3 on Linux or WSL.
 
 ## Settings colors

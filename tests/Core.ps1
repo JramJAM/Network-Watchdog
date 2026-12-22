@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 JramJAM
 # SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
-# Run the same portable rule and state-machine tests on Windows PowerShell
-# and Linux pwsh. No monitor, files, commands or actual probes are started.
+# Exercise the Windows monitoring rules with simulated probes, waits and actions.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = [IO.File]::ReadAllText((Join-Path $root 'JAM Network Watchdog.bat'))
 foreach ($section in 'DEFAULTS','VALIDATION','PROBES','MONITOR') {
-    $block = [regex]::Match($source, "(?ms)^# BEGIN PORTABLE $section\r?\n(.*?)^# END PORTABLE $section\r?$")
+    $block = [regex]::Match($source, "(?ms)^# BEGIN WATCHDOG $section\r?\n(.*?)^# END WATCHDOG $section\r?$")
     if (!$block.Success) { throw "Missing $section" }
     . ([scriptblock]::Create($block.Groups[1].Value))
 }
@@ -67,4 +66,4 @@ foreach ($invalid in "$first $first", '-bad', '', "https://$first", ('x' * 256))
     try { $null = ConvertTo-WatchdogHosts $invalid } catch { $rejected = $true }
     if (!$rejected) { throw 'Accepted invalid host.' }
 }
-'PASS: shared defaults, validation, grace, counters, Any/All/Required, single response, recovery and expiry.'
+'PASS: Windows defaults, validation, grace, counters, Any/All/Required, single response, recovery and expiry.'
