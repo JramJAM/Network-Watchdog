@@ -1,233 +1,226 @@
 # JAM Network Watchdog
 
-[**Download for Windows and Linux**](https://github.com/JramJAM/Network-Watchdog/releases/latest) · [First check](#getting-started) · [Stop monitoring](#stop-monitoring) · [Cancel a pending shutdown](#cancel-a-pending-shutdown) · [Troubleshooting](#troubleshooting)
-
-> [!IMPORTANT]
-> **Upgrading on Windows? Back up your history before opening Settings.** Copy `%LOCALAPPDATA%\NetworkWatchdog` to a private folder outside the application. Opening Settings removes dated events older than **7 days** unless you already saved another period. [Follow the upgrade steps](#upgrade-from-an-older-copy) to replace an older Startup copy safely.
-
 ## Overview
 
-JAM Network Watchdog records when devices on your network stop responding and when they come back. You can track both a router and a printer, for example, and have Watchdog take action only if the router stops responding.
+JAM Network Watchdog checks whether devices on your network are reachable. If your printer keeps disappearing, watch it alongside your router. The event history shows when each device stopped answering and when it came back. You can see whether both dropped out together.
 
-**Open Settings first.** On Windows, use `settings.bat`. On Linux, run `JAM Network Watchdog` without arguments. On the **Monitoring** tab, **Test hosts** sends a short request called a *ping* to each device. You can try it once and close Settings without starting the monitor or changing automatic startup.
+Leave **Dry run** on to keep a record without locking your computer, closing apps or shutting down. You can also test a device once without starting the monitor.
 
-![Monitoring tab showing a successful ping to this PC and the default limit of five consecutive misses](docs/screenshots/watchdog-monitoring.png)
+New here? [Check the requirements](#system-requirements) and [install Watchdog](#installation). This guide covers the published Windows and Linux downloads. The screenshots show Windows with sample data.
 
-> [!WARNING]
-> **On Windows, keep the monitor window open and minimized.** Closing it can trigger the selected actions immediately, even if every device is online. In live mode, Watchdog can lock your PC, force-close apps and shut down Windows. You could lose unsaved work. Follow the [steps to stop monitoring](#stop-monitoring) when you're done.
+**Used Watchdog before?** [Back up your history before opening Settings](#upgrade-or-move-watchdog). Opening Settings deletes dated events older than your saved limit, seven days by default. An existing profile may already have live actions enabled.
 
-## System Requirements
-
-- **Windows** requires Windows 11 with Windows PowerShell 5.1 and .NET Framework with Windows Forms. Windows normally includes both.
-- **Linux** requires a graphical desktop, Python 3.10 or later at `/usr/bin/python3`, GTK 3 with Python bindings, iputils ping at `/usr/bin/ping` and native PowerShell 7.6 (`pwsh` on your PATH). On Ubuntu, install `python3`, `python3-gi`, `gir1.2-gtk-3.0` and `iputils-ping` with your package manager. See [PowerShell for Linux](https://github.com/PowerShell/PowerShell/releases) for the runtime.
-- For live Linux actions, use an active local desktop session with systemd-logind. Closing apps requires kernel support for PID file descriptors. Power-off needs permission without a password prompt. WSL and root sessions cannot perform live desktop actions.
-- You need permission to run the scripts and save files in your account.
-- A device that answers pings from your PC. Local network checks work without internet access.
-
-## Installation
-
-1. Open the [latest release on GitHub](https://github.com/JramJAM/Network-Watchdog/releases/latest).
-2. Under **Assets**, choose the **JAM Network Watchdog** Windows ZIP or Linux TAR.GZ archive. Skip the **Source code** links. Both downloads include this manual at `app/README.md`.
-
-### Windows
-
-1. In File Explorer, right-click the ZIP and choose **Extract All**. Extract into a new location. Open the `JAM Network Watchdog` folder and keep `JAM Network Watchdog.bat`, `settings.bat` and `app` together. This guide is also in `app\README.md`.
-2. For a new installation, double-click **`settings.bat`**. Windows may hide the `.bat` ending. If you've used Watchdog before, follow the steps below first.
-
-### Linux
-
-1. Extract the entire TAR.GZ archive into a fresh location using your archive manager. Keep the `JAM Network Watchdog` executable and the lowercase `app` folder together.
-2. Open the extracted folder in a terminal. Run `./"JAM Network Watchdog"` to open Settings. If the launcher lost its executable permission, run `chmod +x "JAM Network Watchdog"` first.
-3. Leave **Dry run** checked. Start with a one-time test below. The Linux and Windows versions use separate settings.
-
-### Upgrade from an older copy
-
-**Windows** — All copies under your Windows account share settings. An existing profile can already have live actions enabled. Extracting the ZIP leaves your Windows Startup copy in place.
-
-1. Save your work. Leave any running monitor minimized. [Cancel a pending shutdown](#cancel-a-pending-shutdown) if necessary. Save any edits and close the old **Settings** window.
-2. Before opening the new Settings, paste `%LOCALAPPDATA%\NetworkWatchdog` into File Explorer's address bar. If the folder exists, copy it to a private backup location. Verify that the copy includes `settings.json`, `watchdog-events.log` and `watchdog-events.log.1` if present. You can read the copied logs in Notepad. Increasing the retention period later cannot bring back deleted entries.
-3. Open the new `settings.bat`. Update any shortcut to point to this file. If you see **Disable at startup**, select it and choose **Sign out later**. If you see **Enable at startup**, automatic startup is already off. If you see **Check startup**, resolve the warning before continuing.
-4. If a monitor is running, save your work and sign out of Windows. Sign back in and confirm the monitor is no longer running. **Never move a launcher's files while the monitor is running.**
-5. Press **Windows + R**, enter `shell:startup` and press **Enter**. Move only confirmed older Watchdog launchers (`JAM Network Watchdog.bat` or `watchdog.bat`) to a private backup folder. Even a disabled copy can be reused if you enable startup again.
-6. In the new Settings, review your hosts and actions. Check **Dry run**, choose **Days to keep** on **Event history** and select **Save**. If you want monitoring at sign-in, select **Enable at startup**. Keep the old folder and backup until you've verified the new copy.
-
-The former built-in themes are now optional. Keep your old Windows folder if you want to [import its collection](#change-the-appearance). If a previously selected theme is unavailable, Settings follows the desktop.
-
-**Linux** — Before moving an existing folder, stop monitoring and disable automatic startup in Settings. Back up the [Linux settings and history folders](#save-and-apply-changes) before opening the new copy. Launch Settings from the new folder, review your choices and enable startup again if needed.
+**Windows users** — Leave the monitor window minimized. Closing it can trigger the selected actions immediately, even if every device is online. You could lose unsaved work. [Stop monitoring safely](#stop-monitoring) or [cancel a pending shutdown](#cancel-a-pending-shutdown).
 
 ## Getting Started
 
-### Test a device once
+1. Open **Settings**. On Windows, double-click **`settings.bat`**. On Linux, open a terminal in the extracted folder and run `./"JAM Network Watchdog"`.
+2. On **Monitoring**, leave `127.0.0.1` in **Monitored hosts** and select **Test hosts**. Look for `Reply from 127.0.0.1`. This address points back to your own computer, so the test works even without a network connection.
+3. Replace `127.0.0.1` with the name or IP address from your device’s network settings. Add other devices one per line. Select **Test hosts** again.
+4. Check for a reply from each device. If one is missing, [check the address and connection](#a-device-fails-the-test) before relying on the monitor.
 
-1. On **Monitoring**, enter `127.0.0.1` under **Monitored hosts**. Select **Test hosts** and look for `Reply from 127.0.0.1`. This checks only your own PC.
-2. Replace that address with the name or IP address of a device you want to check. You can find it in the device's network settings. Enter one device per line.
-3. Select **Test hosts** again. A reply means the device answered the ping. A website or other service on that device could still be down.
+![Windows Monitoring tab with a successful reply from 127.0.0.1 under Host test results](docs/screenshots/watchdog-monitoring.png)
 
-For a one-time check, select **Close**. If prompted, choose whether to discard unsaved edits. Select **Cancel test** to stop a test in progress. To keep checking, continue below.
+Each test sends a short request called a *ping*. A reply tells you the device answered. A printer can still be out of paper, or a website on a reachable server can still be down.
 
-### Start continuous monitoring on Linux
-
-1. Check **Dry run** on **Failure response**, select **Save**, then **Start monitor**. In **Event history**, select **Refresh** and check the latest start entry.
-2. Close Settings if you like. The monitor keeps running. Reopen Settings and use **Stop monitor** to stop it and cancel its countdown. A stop request can wait for the current check to finish.
-3. To start automatically at desktop sign-in, choose **Enable at startup**. This is optional. It requires a desktop that supports XDG autostart.
-
-![Linux Settings after a successful loopback test with the monitor stopped](docs/screenshots/linux-monitoring.png)
-
-### Start continuous monitoring on Windows
-
-> [!IMPORTANT]
-> The first manual start normally adds a **Windows Startup** copy, even in **Dry run**. Watchdog preserves existing copies and respects **Disable at startup**. You can [change automatic startup](#change-automatic-startup) separately.
-
-1. On **Monitoring**, keep the devices you want to check. The default rule responds after any one device misses five pings in a row.
-2. Open **Failure response**. Check **Dry run** and select **Save**. In this mode, Watchdog sends real pings and records what it would do. It won't lock your PC, close apps, schedule a shutdown or cancel one.
-3. Double-click **JAM Network Watchdog.bat** once. The monitor starts minimized. Leave it running and use the [safe stopping steps](#stop-monitoring) when you're done.
-4. In Settings, open **Event history** and select **Refresh**. Find the newest `Monitoring started` entry. Check the time, the words `dry run` and the host count.
-
-If you only want to record outages, you can leave **Dry run** on indefinitely.
+Choose **Cancel test** to stop a test in progress. For a one-time check, choose **Close** and discard any edits you don’t want to keep. **Test hosts** leaves automatic startup and event history unchanged.
 
 ## How to Use
 
+### Start monitoring in dry run
+
+1. On **Monitoring**, check your device list. The default rule responds when any one device misses five pings in a row.
+2. Open **Failure response**, check **Dry run** and select **Save**. Watchdog will send real pings and record what it would do. You can leave this setting on indefinitely.
+3. Start the monitor using the instructions for your system below.
+4. Open **Event history** and select **Refresh**. Find the latest `Monitoring started` entry. Check the time, the words `dry run` and the number of hosts.
+
+**Windows** — Starting the monitor normally adds a copy to Windows Startup, even in dry run. If you’ve disabled startup, Watchdog respects that choice. Double-click **`JAM Network Watchdog.bat`** once and leave the monitor minimized. You can close **Settings** separately.
+
+**Linux** — Select **Start monitor** at the bottom of Settings. The heading changes from **Monitor stopped** to **Monitoring**. You can close Settings and return to it later. Starting automatically at sign-in is optional.
+
 ### Read the event history
 
-Select **Event history** → **Refresh** to see up to 250 recent entries, newest at the bottom. Compare the times beside `No reply from` and `Reply restored from` to estimate how long a device was unreachable.
+Select **Event history → Refresh**. The newest entries are at the bottom. Look for `No reply from host #1` and `Reply restored from host #1`. The time between them gives you an estimate of the outage. Host and app numbers refer to the order in your lists when monitoring started.
 
-**Days to keep** defaults to **7**. Enter a whole number from 1 to 9,999 and select **Save** to change the view. Each day is a rolling 24 hours. Opening Settings removes older dated entries once, using your saved period. Saving, changing tabs and refreshing do not delete entries. The monitor also limits file size by keeping the current log and one previous log, so a busy monitor may retain fewer days.
+![Event history showing a simulated outage, the actions Watchdog would take and a restored reply](docs/screenshots/watchdog-event-history.png)
 
-New log entries use host and app numbers in the order they appeared when monitoring started. The Windows monitor window and Linux terminal can show names. Older entries may contain names too.
+In this simulated example, the device missed enough checks to trigger a response. The lines marked **Dry run** show that Watchdog would have locked the computer, closed one app and scheduled a shutdown. The device replied again before the countdown ended.
 
-This example shows a simulated outage and recovery. The entries marked `Dry run` show which actions Watchdog would have taken.
-
-![Event history showing a simulated loss of replies, a dry-run shutdown countdown and recovery](docs/screenshots/watchdog-event-history.png)
-
-The Windows monitor window shows individual replies and countdowns. A count of `2/5` means two missed replies in a row out of five. Minimize the window after checking it.
+**Days to keep** starts at **7**. Enter a whole number from 1 to 9,999 and select **Save** to filter the view. Each day covers 24 hours. Watchdog shows up to 250 recent entries and removes older dated events the next time Settings opens. It keeps only the current log and one previous log, so busy systems may have fewer days of history.
 
 ### Choose which devices can trigger a response
 
-On **Monitoring**, set **Consecutive misses per host**. Watchdog counts misses separately for each device. A reply resets that device's count to zero. After checking every device once, Watchdog applies your **Failure rule**.
+On **Monitoring**, set **Consecutive misses per host**. Watchdog counts each device separately. One reply resets that device’s count. For example, `2/5` in the Windows monitor means two missed replies in a row with a limit of five.
+
+Watchdog checks each device once per round, then applies the **Failure rule**.
 
 | Failure rule | When Watchdog responds |
 | --- | --- |
-| **Any monitored host reaches the threshold** | One or more devices reach the limit. This is the default. |
+| **Any monitored host reaches the threshold** | At least one device reaches the limit. This is the default. |
 | **All monitored hosts reach the threshold** | Every device is at the limit in the same round. |
-| **Any required host reaches the threshold** | A device in **Required hosts** reaches the limit. |
+| **Any required host reaches the threshold** | At least one device listed under **Required hosts** reaches the limit. |
 
-To monitor a printer but respond only to a router outage, enter your router and printer under **Monitored hosts**. Choose **Any required host reaches the threshold** and copy just the router's entry into **Required hosts**. Watchdog will record missed replies from the printer without starting a response for it. Saving a different rule clears the required list.
+Suppose your printer goes to sleep at night. To keep a record of those gaps but respond only when the router stops answering, follow these steps.
 
-A failure clears when all monitored devices reply in the same round. With the required-host rule, only the required devices need to reply in that round.
+1. Enter the router and printer under **Monitored hosts**.
+2. Choose **Any required host reaches the threshold**.
+3. Copy just the router’s entry into **Required hosts** and select **Save**. Saving either of the other rules clears this list.
 
-### Choose the actions
+With this rule, a reply from the router clears the failure even if the printer is asleep. If you have several required devices, all of them must reply in the same round. The other two rules need replies from every monitored device in one round to clear a failure.
 
-Open **Failure response** and keep **Dry run** checked while you choose. On a new profile, the lock and shutdown options are checked and the app list is empty. The Windows screenshot shows two example apps.
+### Set the timing
 
-![Failure response with Dry run enabled, one sample app checked and a four-hour shutdown delay](docs/screenshots/watchdog-failure-response.png)
+| Setting | Default | What the monitor waits for |
+| --- | --- | --- |
+| **Startup grace period** | 5 seconds | Time for your network to connect before the first check |
+| **Pause between hosts** | 5 seconds | Time between devices. Use 0 to check them back to back. |
+| **Normal check interval** | 60 seconds | Time after a full round. Checking devices takes additional time. |
+| **Countdown check interval** | 10 seconds | Time between rounds during a real or simulated shutdown countdown |
+| **Shutdown delay** | 240 minutes | Four hours before shutdown. **0 means immediate shutdown in live mode.** |
 
-| Windows option | What happens in live mode |
-| --- | --- |
-| **Lock the workstation** | Windows locks immediately. You'll need to unlock it yourself. |
-| **Force-close checked apps** | Watchdog tries to close every running copy with a checked file name, regardless of folder. You won't be prompted to save. |
-| **Schedule a forced shutdown** | Windows starts a countdown. Shutdown can close all remaining apps, including unchecked ones. If the devices recover in time, Watchdog tries to cancel the shutdown. Check **Event history** for confirmation. |
+The first three controls are on **Monitoring**. The last two are on **Failure response** when shutdown or power-off is selected.
 
-On **Linux**, the lock option asks the desktop to lock the current session. Watchdog runs the power-off countdown itself. A recovered round or **Stop monitor** cancels it. With zero minutes, the power-off request is immediate. Desktop permissions or other apps may prevent power-off. When a selected action is unavailable, use **Dry run** or uncheck it. Existing profiles with unavailable actions start in dry run.
+### Choose what happens during an outage
 
-### Choose which apps to close
+Open **Failure response**. Keep **Dry run** checked while you choose. A new profile has locking and shutdown selected and an empty app list.
 
-On **Linux**, select **Add app** to choose a running app or enter the exact executable name. **Browse** adds files. Names are case sensitive. Watchdog asks all eligible matching processes in your desktop session to exit, even if they run from different folders. Shared interpreters and desktop services are protected. Apps may ignore the request.
+![Windows Failure response with Dry run on, one of two sample apps checked and a 240-minute shutdown delay](docs/screenshots/watchdog-failure-response.png)
 
-On **Windows**, follow these steps.
+| Action | Windows in live mode | Linux in live mode |
+| --- | --- | --- |
+| Lock | Locks your workstation immediately. You’ll need to unlock it. | Asks your desktop to lock the current session. |
+| Close apps | Tries to force-close every matching copy without prompting you to save. | Asks eligible matching processes in your desktop session to exit. Apps can ignore the request. |
+| Shut down | Schedules a forced shutdown that can close even unchecked apps. On recovery, Watchdog tries to cancel it. Check **Event history** for confirmation. | Watchdog runs its own countdown and requests power-off when it ends. Recovery cancels the countdown. Desktop permissions can prevent power-off. |
 
-1. Select **Add app...** to pick a running app or type its file name, such as `Example Player.exe`. You can also use **Browse...** to select one or more `.exe` files.
-2. New entries start checked. Use **Edit...** or **Remove** to change the list. **Uncheck all** keeps the names and skips force-closing them.
-3. Check only the apps you want Watchdog to close, then select **Save**. A dry run can list a checked app even when it isn't running.
+To choose apps, select **Add app** to pick a running app or enter its executable name. **Browse** lets you select files. Watchdog matches by file name across folders. On Windows include `.exe`, as in `Example Player.exe`. On Linux match the capitalization exactly. Watchdog protects shared interpreters and desktop services on Linux.
 
-### Adjust the timing
+New entries start checked. Use **Edit** to change a name, **Remove** to delete an entry or **Uncheck all** to keep the list and skip closing apps. Select **Save**. A dry run can mention a checked app even if it isn’t running.
 
-| Tab | Setting | Default | What it controls |
-| --- | --- | --- | --- |
-| Monitoring | Startup grace period | 5 seconds | Time for the network to connect before the first check. |
-| Monitoring | Pause between hosts | 5 seconds | Wait between devices. Use 0 to check them back to back. |
-| Monitoring | Normal check interval | 60 seconds | Wait after a full round. Slow replies add to the total time. |
-| Failure response | Countdown check interval | 10 seconds | Wait between rounds during a real or simulated shutdown countdown. |
-| Failure response | Shutdown delay | 240 minutes (4 hours) | Time before shutdown. **0 means immediate shutdown in live mode.** |
+### Save changes and manage automatic startup
 
-The last two settings are available when shutdown or power-off is enabled.
+Choose **Save** after editing devices, timing or actions. A running monitor keeps its current settings. To apply your changes on Linux, choose **Stop monitor**, wait for **Monitor stopped**, then select **Start monitor**. On Windows, leave the monitor minimized, save your work, sign out of Windows and sign back in. Start the monitor manually if startup is off. Check the newest start entry in **Event history**.
 
-### Save and apply changes
+The startup button shows what you can do next. It works separately from **Save** and leaves the current monitor alone.
 
-**Save** stores monitoring and response changes for the next monitor start. Starting a second copy won't update a running monitor. On **Linux**, use **Stop monitor**, wait until it stops, then select **Start monitor**. On **Windows**, save your work, leave the monitor open, sign out of Windows and sign back in. Check the latest start entry in **Event history**. If monitoring didn't start automatically, run **JAM Network Watchdog.bat** once.
+- **Enable at startup** starts monitoring at your next sign-in. Windows reuses a recognized Startup copy or adds one. [Replace older copies first](#upgrade-or-move-watchdog). Linux needs a desktop that supports XDG autostart.
+- **Disable at startup** prevents future automatic starts. On Windows, choose **Sign out later** if you want to keep working.
+- **Check startup** means Watchdog couldn’t verify the startup setting. Check the launcher and folder permissions, then select the button to retry. Leave unfamiliar files alone.
 
-- **Restore defaults** turns on **Dry run**, sets the host list to `127.0.0.1` and clears the required hosts and apps. It also resets **Days to keep** to 7. Select **Close** to discard the reset or **Save** to replace your saved settings.
-- On Linux, settings and themes are in `~/.config/NetworkWatchdog` and history is in `~/.local/share/NetworkWatchdog` by default. If you set `XDG_CONFIG_HOME` or `XDG_DATA_HOME`, look under those folders instead.
-- On Windows, Watchdog keeps settings and event history in `%LOCALAPPDATA%\NetworkWatchdog`. Keep this folder and any screenshots of your history private. They can contain device and app names.
-
-### Change the appearance
-
-Select the **palette** at the top right to open **Color themes**. **System Default** follows your desktop. Selecting a card saves it immediately. Use **Done** or **Esc** to close the gallery.
-
-1. Select **Add/Remove Themes** and then **Add from JSON**. Choose one or more version 2 theme files or collections. To bring back the former Windows collection, choose `app/modern-color-schemes.json` from your previous folder.
-2. Select **Save changes**, then choose a preview card. The screenshot shows two imported examples. New installations start with System Default only.
-3. To remove a theme, select it in **Add/Remove Themes**, choose **Remove selected** and save. Removing the active theme restores System Default. Your original files stay intact. To replace a duplicate theme, remove its old entry first.
-
-![Color themes gallery showing System Default, two imported previews and Add/Remove Themes](docs/screenshots/theme-gallery.png)
-
-The **sun** shows light mode and the **moon** shows dark mode. Select it to switch modes. Matching the current desktop appearance resumes automatic updates. Changes apply only to Watchdog. High contrast takes priority.
-
-### Change automatic startup
-
-On Linux, use **Enable at startup** or **Disable at startup** at the bottom left. To stop an active monitor, use **Stop monitor** separately.
-
-On Windows, use the bottom-right button in Settings. Changes apply immediately to future Windows sign-ins without requiring **Save**. Neither choice starts or stops monitoring in your current session.
-
-- **Enable at startup** makes Watchdog start when you next sign in. It reuses a recognized Startup copy or installs one if missing. If you have an older copy, [upgrade it first](#upgrade-from-an-older-copy).
-- **Disable at startup** prevents future automatic starts. Choose **Sign out later** to stay signed in. You can still start the monitor manually without turning automatic startup back on.
-- If the button says **Check startup**, [open your Windows Startup folder](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows) and check the files and permissions. Leave unfamiliar files alone. Select **Check startup** to retry.
-
-### Enable live actions
-
-**Save your work first. Live actions can cause data loss.** On Linux, stop the monitor, review checked actions and delays, clear **Dry run**, select **Save** and confirm. Start the monitor only when ready.
-
-On Windows, with **Schedule a forced shutdown** enabled, starting live monitoring also tries to cancel any pending Windows shutdown, including one scheduled by another program.
-
-1. Review your dry-run results, save your work and [stop monitoring](#stop-monitoring).
-2. Open **`settings.bat`** → **Failure response**. Review every checked action, app and delay. Clear **Dry run** only when you're ready, then select **Save**.
-3. Start **JAM Network Watchdog.bat**. Check the latest `Monitoring started` entry for `live`.
+**Restore defaults** returns the device list to `127.0.0.1`, clears required hosts and apps, enables dry run and resets history to seven days. Select **Save** to keep the reset or **Close** and discard it.
 
 ### Stop monitoring
 
-On Linux, select **Stop monitor** or run `./"JAM Network Watchdog" --stop` from the application folder. Check `./"JAM Network Watchdog" --status`. Closing Settings alone leaves the monitor running.
+**Windows** — Keep the monitor minimized. Closing its window can start the failure response without waiting for any missed pings.
 
-**On Windows, leave the monitor window open and minimized.** Closing the window can trigger your failure response. Disabling startup alone leaves the current monitor running until you sign out.
+1. [Cancel a pending shutdown](#cancel-a-pending-shutdown) if necessary. Save your work in every app.
+2. Open `settings.bat`. If you see **Disable at startup**, select it and choose **Sign out later**. If you see **Enable at startup**, automatic startup is already off.
+3. Sign out of Windows through the Start menu. Sign back in and check that the monitor stays closed. You can still start it manually later.
 
-1. [Cancel a pending shutdown](#cancel-a-pending-shutdown) if needed. Save your work in every app, including Settings.
-2. Open `settings.bat`. Select **Disable at startup**. If **Enable at startup** is already shown, skip to signing out through the Windows Start menu.
-3. **Sign out later** is the default. Choose it to finish your work first. **Sign out now** asks Windows to close your session, including other apps. If you have unsaved edits in Settings, save them before signing out.
-4. Sign out through Windows if you chose to wait. Sign back in and check that the monitor stays closed.
+**Linux** — Open Settings, choose **Stop monitor** and confirm. Wait for **Monitor stopped**. The current check may need to finish. You can also run `./"JAM Network Watchdog" --stop` in the extracted folder and check for `Stopped` with `./"JAM Network Watchdog" --status`. Disable startup separately if you want it to stay off after sign-in.
 
 ### Cancel a pending shutdown
 
-On Linux, stop the monitor before its countdown expires. This affects only Watchdog’s own countdown. It cannot retract a power-off request already sent to the desktop.
+**Windows** — While the countdown is running, open a new **Command Prompt**, enter `shutdown.exe /a` and press **Enter**. Check the Windows response. This [Windows command](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown) can cancel a pending shutdown even if another program scheduled it. Changing Watchdog settings won’t cancel it.
 
-On Windows, while the countdown is still running, open a new **Command Prompt**, type `shutdown.exe /a` and press **Enter**. Check the Windows response. This [Windows command](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown) affects any pending shutdown on the PC. Saving settings won't cancel one.
+Watchdog’s own timer can continue after Windows cancels the shutdown. If devices stay offline, check whether monitoring has stopped at the original deadline.
 
-Watchdog's own countdown can continue after Windows cancels the shutdown. If the devices stay offline, check whether monitoring has stopped at the original deadline.
+**Linux** — Select **Stop monitor** and confirm before the countdown expires. This cancels Watchdog’s own countdown. Once it sends a power-off request to the desktop, Watchdog can’t withdraw it.
+
+### Turn on live actions
+
+**Live actions can cause data loss.** On Windows, starting live monitoring with **Schedule a forced shutdown** selected also tries to cancel any pending Windows shutdown, even one scheduled by another program.
+
+1. Check your dry-run history. Save your work and [stop monitoring](#stop-monitoring).
+2. Open **Failure response**. Review every action, checked app and delay. Clear **Dry run** only when ready, select **Save** and confirm any prompt.
+3. Start the monitor again. Look for `live` in the latest `Monitoring started` entry. On Linux, an unavailable action can prevent saving or make an existing profile start in dry run.
+
+### Change the colors
+
+Select the **sun or moon** to switch between light and dark. The icon shows the current mode. Matching your desktop mode resumes automatic updates. High contrast takes priority.
+
+Select the **palette** to open **Color themes**. New installations start with **System Default**, which follows your desktop. The two extra cards below are imported examples.
+
+![Color themes with System Default selected and two imported sample themes](docs/screenshots/theme-gallery.png)
+
+1. Choose **Add/Remove Themes → Add from JSON**. Select one or more version 2 theme files or collections. To restore the former Windows collection, choose `app/modern-color-schemes.json` from your previous folder.
+2. Select **Save changes** and choose a preview card. Watchdog saves your selection immediately. Choose **Done** or press **Esc**.
+3. To remove a theme, open **Add/Remove Themes**, select it, choose **Remove selected** and save. Removing the active theme restores **System Default**. The original file stays intact.
+
+## System Requirements
+
+You need permission to run scripts and save files under your account. Choose devices that answer pings from your computer. Local network checks work without internet access.
+
+- **Windows** — Windows 11 with Windows PowerShell 5.1 and .NET Framework with Windows Forms.
+- **Linux** — A graphical desktop, Python 3.10 or later at `/usr/bin/python3`, PyGObject, GTK 3, iputils ping at `/usr/bin/ping` and PowerShell 7.6 for Linux with `pwsh` on your PATH.
+
+Linux live actions require an active local graphical session with systemd-logind. Closing apps needs kernel support for PID file descriptors. Power-off requires permission without a password prompt. WSL and root sessions can’t perform live desktop actions.
+
+## Installation
+
+Open the [latest JAM Network Watchdog release](https://github.com/JramJAM/Network-Watchdog/releases/latest). Under **Assets**, choose the download for your system. Skip the source code archives. If you’ve used Watchdog before, [follow the upgrade steps](#upgrade-or-move-watchdog) before opening Settings.
+
+### Windows
+
+1. Download the **JAM Network Watchdog Windows ZIP**.
+2. Right-click the ZIP and choose **Extract All**. Use a fresh folder.
+3. Open the extracted **JAM Network Watchdog** folder. Keep `settings.bat`, `JAM Network Watchdog.bat` and `app` together.
+4. Double-click **`settings.bat`** to open Settings. Windows may hide the `.bat` ending. The other launcher starts continuous monitoring.
+
+### Linux
+
+1. Download the **JAM Network Watchdog Linux TAR.GZ**.
+2. Install missing dependencies. On Ubuntu, the packages include `python3`, `python3-gi`, `gir1.2-gtk-3.0` and `iputils-ping`. Install [PowerShell for Linux](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-linux) separately if needed.
+3. Extract the entire archive into a new folder under your home directory. Keep the **JAM Network Watchdog** launcher beside the lowercase `app` folder.
+4. Open a terminal in the folder containing the launcher and run it as your regular user.
+
+   ```sh
+   ./"JAM Network Watchdog"
+   ```
+
+Both downloads include an offline manual at `app/README.md`. For your first test, follow [Getting Started](#getting-started).
+
+### Upgrade or move Watchdog
+
+**Windows** — All copies under your Windows account share one profile. Extracting a new ZIP leaves the old Startup copy in place.
+
+1. Keep any monitor minimized. [Cancel a pending shutdown](#cancel-a-pending-shutdown) if needed. Save your work and close the old **Settings** window.
+2. Before opening the new Settings, paste `%LOCALAPPDATA%\NetworkWatchdog` into File Explorer’s address bar. Copy that folder to a private backup location. Verify that the backup includes `settings.json`, `watchdog-events.log` and `watchdog-events.log.1` if present. Keep the old application folder if you want its theme collection.
+3. Extract the new ZIP into a fresh folder. Open its `settings.bat` and update any Settings shortcuts. Select **Disable at startup** and **Sign out later** if offered. If you see **Check startup**, resolve that warning first.
+4. If monitoring was running, sign out of Windows and back in. Confirm it has stopped before moving any launchers.
+5. Press **Windows+R**, enter `shell:startup` and press **Enter**. Move only confirmed older Watchdog launchers (`JAM Network Watchdog.bat` or `watchdog.bat`) to a private backup folder. Watchdog can reuse an older copy even after you disabled it.
+6. Open the new Settings. Review devices and actions, check **Dry run**, set **Days to keep** on **Event history** and select **Save**. Choose **Enable at startup** if desired. Keep your backup until you’ve checked the new copy.
+
+**Linux** — Stop monitoring and disable startup before moving the folder. Back up `~/.config/NetworkWatchdog` for settings and themes and `~/.local/share/NetworkWatchdog` for history. If you use `XDG_CONFIG_HOME` or `XDG_DATA_HOME`, look under those locations instead. Open the new copy, check your settings in dry run and enable startup again if needed.
 
 ## Troubleshooting
 
-| Problem | What to try |
-| --- | --- |
-| Linux Settings won't open | Run the launcher from a terminal. Check the executable permission, GTK dependencies and `pwsh`. Run `./"JAM Network Watchdog" --check` for an isolated loopback check. |
-| Linux monitoring stops with an error | Check host spelling, ping permissions and free space. Review Event history before restarting. |
-| Windows Settings won't open | Extract the whole ZIP again. Keep both launchers beside `app`. If Settings is already open, launching it again brings that window forward. On a managed PC, check whether scripts are allowed. |
-| A device shows **No reply** | Wake it and test its current IP address. Some devices block pings even when they're working. |
-| Settings rejects the list | Use one name or IP address per line. Remove duplicates, commas and web addresses. Include each required device in **Monitored hosts**. |
-| Failures happen just after sign-in | Increase **Startup grace period** or allow more consecutive misses. |
-| The **All** rule never triggers | Remove `127.0.0.1` from the list. Your own PC can keep answering during a network outage. |
-| Event history is empty | **Test hosts** doesn't create history. Check that the monitor is running and select **Refresh**. |
-| A change has no effect | [Restart after saving](#save-and-apply-changes). If Settings warns about an older Startup copy, [replace the old copy safely](#upgrade-from-an-older-copy). If another copy changed your settings, keep a record of unsaved edits and reopen Settings. |
-| The Windows monitor reopened and took action | Look for `Worker exited unexpectedly` in **Event history**. Closing the monitor can restart it with the latest saved settings and skip the wait for missed replies. |
-| **Saved settings could not be read** | Watchdog shows dry-run defaults. Saving a repair creates a local recovery copy. Keep a private backup of `settings.json` too. Re-enter your devices and apps, review the actions, save and reopen Settings to verify them. |
-| **Older app groups unavailable** | Watchdog switches to dry run. Choose the apps again, check your hosts and save the updated list. |
-| A Windows app stayed open | Check for `live` in the latest start entry. Compare the checked file name with **Task Manager** → **Details** and look for errors in **Event history**. |
+### A device fails the test
 
-## License
+Wake the device and check its current IP address. Try **Test hosts** with that address. Some devices block pings even when they work normally. If Settings rejects the list, enter one name or IP address per line, remove duplicates, commas and website addresses, and include each required device in **Monitored hosts**.
+
+### The monitor responds too soon or never responds
+
+- For failures just after sign-in, increase **Startup grace period**. For occasional missed replies, increase **Consecutive misses per host**.
+- If the **All** rule never triggers, check for `127.0.0.1` in your list. Your computer can keep answering even during a network outage.
+- If the Windows monitor reopens and acts immediately, check **Event history** for `Worker exited unexpectedly`. Leave it minimized and follow [Stop monitoring](#stop-monitoring).
+
+### History is empty or changes seem to have no effect
+
+**Test hosts** doesn’t create history. Start the monitor and choose **Event history → Refresh**. Check **Days to keep** and the time of the latest start. [Restart the monitor after saving](#save-changes-and-manage-automatic-startup). If Windows warns about an older Startup copy, [replace it safely](#upgrade-or-move-watchdog).
+
+If an app stayed open, check that the start entry says `live`. Compare the checked name with **Task Manager → Details** on Windows. On Linux, check capitalization and remember that an app can ignore a request to exit.
+
+### Settings won’t open or monitoring stops with an error
+
+- **Windows** — Extract the complete ZIP again. Check that both launchers are beside `app` and that scripts are allowed on your computer. If Settings is already open, starting it again brings that window forward.
+- **Linux** — Run the launcher from a terminal. For a missing execute permission, run `chmod +x "JAM Network Watchdog"` in the extracted folder. Check the [requirements](#system-requirements), ping permissions and free space. Run `./"JAM Network Watchdog" --check` for an isolated test of your own computer.
+
+### Watchdog can’t read saved settings
+
+Back up your profile privately. If Watchdog shows dry-run defaults, re-enter your devices and apps, review the actions and save the repair. Watchdog keeps a recovery copy of the unreadable file. Reopen Settings to check the result. If you see **Older app groups unavailable**, choose the apps again and save the updated list.
+
+Keep settings, logs and screenshots of your history private. They can contain device and app names.
+
+---
 
 This software is source-available under the [MIT License with Commons Clause v1.0](LICENSE).
