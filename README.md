@@ -6,7 +6,7 @@ JAM Network Watchdog checks whether devices on your network are reachable. If yo
 
 Leave **Dry run** on to keep a record without locking your computer, closing apps or shutting down. You can also test a device once without starting the monitor.
 
-New here? [Check the requirements](#system-requirements) and [install Watchdog](#installation). This guide covers the published Windows and Linux downloads. The screenshots show Windows with sample data.
+New here? [Check the requirements](#system-requirements) and [install Watchdog](#installation). This guide covers the published Windows and Linux downloads. The screenshots use sample data.
 
 **Used Watchdog before?** [Back up your history before opening Settings](#upgrade-or-move-watchdog). Opening Settings deletes dated events older than your saved limit, seven days by default. An existing profile may already have live actions enabled.
 
@@ -37,6 +37,8 @@ Choose **Cancel test** to stop a test in progress. For a one-time check, choose 
 **Windows** — Starting the monitor normally adds a copy to Windows Startup, even in dry run. If you’ve disabled startup, Watchdog respects that choice. Double-click **`JAM Network Watchdog.bat`** once and leave the monitor minimized. You can close **Settings** separately.
 
 **Linux** — Select **Start monitor** at the bottom of Settings. The heading changes from **Monitor stopped** to **Monitoring**. You can close Settings and return to it later. Starting automatically at sign-in is optional.
+
+![Linux Settings after a successful test of 127.0.0.1, with Monitor stopped at the top and Start monitor at the bottom](docs/screenshots/linux-monitoring.png)
 
 ### Read the event history
 
