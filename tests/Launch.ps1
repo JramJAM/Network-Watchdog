@@ -9,6 +9,27 @@ using System;
 using System.Runtime.InteropServices;
 using Accessibility;
 public static class WatchdogAccessible {
+    // A Windows input indicator can be the process's first visible window.
+    // Match both the caption and our test PID for automation and dismissal.
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+    public static IntPtr Editor(int expected, bool close) {
+        IntPtr hwnd = IntPtr.Zero;
+        while ((hwnd = FindWindowEx(IntPtr.Zero, hwnd, null, "JAM Network Watchdog Settings")) != IntPtr.Zero) {
+            int pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid != expected || !IsWindowVisible(hwnd)) continue;
+            if (close) PostMessage(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero);
+            break;
+        }
+        return hwnd;
+    }
     [DllImport("oleacc.dll")]
     private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid,
         [MarshalAs(UnmanagedType.Interface)] out IAccessible client);
@@ -36,6 +57,8 @@ if (!$text.Contains('if /i "%~1"=="--check" set "WATCHDOG_CHECK_ONLY=1"') -or
     !$text.Contains('if (!$checkOnly)') -or
     $text -cne [IO.File]::ReadAllText((Join-Path $root "$product.bat")) -or
     [IO.File]::ReadAllText($editor) -cne [IO.File]::ReadAllText((Join-Path $root 'src\watchdog-settings.ps1')) -or
+    [IO.File]::ReadAllText((Join-Path $scripts 'watchdog-theme.cs')) -cne
+        [IO.File]::ReadAllText((Join-Path $root 'src\watchdog-theme.cs')) -or
     [IO.File]::ReadAllText((Join-Path $scripts 'watchdog-startup.ps1')) -cne
         [IO.File]::ReadAllText((Join-Path $root 'src\watchdog-startup.ps1')) -or
     [IO.File]::ReadAllText($launcher) -cne [IO.File]::ReadAllText((Join-Path $root "$product Settings.bat"))) {
@@ -67,8 +90,9 @@ function Wait-TestEditor($process) {
     for ($i=0; $i -lt 100; $i++) {
         $process.Refresh()
         if ($process.HasExited) { break }
-        if ($process.MainWindowTitle -eq "$product Settings") {
-            return [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        $handle = [WatchdogAccessible]::Editor($process.Id, $false)
+        if ($handle -ne [IntPtr]::Zero) {
+            return [Windows.Automation.AutomationElement]::FromHandle($handle)
         }
         Start-Sleep -Milliseconds 150
     }
@@ -116,7 +140,7 @@ function Close-TestEditor($process) {
     if (!$process) { return }
     try {
         if (!$process.HasExited) {
-            [void]$process.CloseMainWindow()
+            [void][WatchdogAccessible]::Editor($process.Id, $true)
             if (!$process.WaitForExit(8000)) { throw 'The test editor did not close.' }
         }
     } finally { $process.Dispose() }
@@ -209,3 +233,6 @@ try {
     }
 }
 'PASS: both batch entry points, loopback check, editor handoff, isolated Apply, Startup install, both responses, reopen and exit.'
+$options = if ($PortableFolder) { @('-PortableFolder', $folder) } else { @() }
+& powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Header.ps1') @options
+if ($LASTEXITCODE) { throw 'Header check failed.' }

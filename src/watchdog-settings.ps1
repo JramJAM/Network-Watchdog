@@ -181,6 +181,41 @@ $tabs = [WatchdogAppearance.Tabs]@{
     AccessibleName = 'Settings pages'
 }
 $form.Controls.Add($tabs)
+
+function Show-WatchdogLicense {
+    $path = if ((Split-Path -Leaf $PSScriptRoot) -eq 'app') {
+        Join-Path $PSScriptRoot 'LICENSE'
+    } else { Join-Path (Split-Path -Parent $PSScriptRoot) 'LICENSE' }
+    try { $text = [IO.File]::ReadAllText($path) }
+    catch {
+        Show-SettingsError 'Could not read LICENSE. Extract the entire ZIP again and keep the supporting files together.'
+        return
+    }
+    $window = [WatchdogAppearance.LicenseWindow]@{
+        Text = "$productName License"; StartPosition = 'CenterParent'
+        ClientSize = [Drawing.Size]::new(646, 520); AutoScaleMode = 'None'
+        FormBorderStyle = 'Sizable'; MinimizeBox = $false; ShowInTaskbar = $false
+    }
+    try {
+        $heading = Add-Label $window 'License' 18 10 610 36
+        $heading.Name = 'GalleryHeading'
+        $details = Add-TextBox $window 'License text' 18 54 610 404
+        $details.Name = 'LicenseText'
+        $details.ReadOnly = $true
+        $details.WordWrap = $true
+        $details.Text = $text -replace '\r?\n', [Environment]::NewLine
+        $details.Select(0,0)
+        $dismiss = Add-Button $window 'Close' 528 472 100
+        $dismiss.DialogResult = 'Cancel'
+        $window.CancelButton = $dismiss
+        $window.ActiveControl = $dismiss
+        Set-TabOrder @($details,$dismiss)
+        Initialize-DialogAppearance $window
+        [void]$window.ShowDialog($form)
+    } finally { $window.Dispose() }
+}
+
+$headerClick = [WatchdogAppearance.HeaderClick]::new($form, $mark, $tabs, { Show-WatchdogLicense })
 $monitor = [Windows.Forms.TabPage]::new('Monitoring')
 $response = [Windows.Forms.TabPage]::new('Failure response')
 $recovery = [Windows.Forms.TabPage]::new('Recovery response')

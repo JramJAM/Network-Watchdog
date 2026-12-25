@@ -183,6 +183,98 @@ namespace WatchdogAppearance {
         }
     }
 
+    // Observe the form's existing client area without adding a child window.
+    public sealed class HeaderClick : IMessageFilter {
+        [DllImport("user32.dll")]
+        private static extern short GetKeyState(Keys key);
+        private readonly Form owner;
+        private readonly Control mark, tabs;
+        private readonly Action open;
+        private Rectangle target, drag;
+        private bool pending;
+
+        public HeaderClick(Form owner, Control mark, Control tabs, Action open) {
+            this.owner = owner;
+            this.mark = mark;
+            this.tabs = tabs;
+            this.open = open;
+            owner.MouseDown += Press;
+            owner.MouseMove += delegate(object sender, MouseEventArgs e) {
+                if (!target.IsEmpty && !Inside(e.Location, MouseButtons.Left)) Cancel();
+            };
+            owner.MouseUp += Release;
+            owner.MouseCaptureChanged += delegate { if (!owner.Capture) Cancel(); };
+            owner.Deactivate += delegate { Cancel(); };
+            owner.Leave += delegate { Cancel(); };
+            owner.Disposed += delegate { Cancel(); };
+            mark.LocationChanged += delegate { Cancel(); };
+            mark.SizeChanged += delegate { Cancel(); };
+        }
+
+        public Rectangle Bounds {
+            get {
+                int gap = tabs.Top - mark.Bottom;
+                var layout = owner.Tag as DialogLayout;
+                if (layout == null || gap <= 0) return Rectangle.Empty;
+                int side = Math.Min(gap, (int)Math.Round(8 * layout.Scale));
+                return new Rectangle(mark.Left + (mark.Width - side) / 2,
+                    mark.Bottom + (gap - side + 1) / 2, side, side);
+            }
+        }
+
+        private static bool ShiftOnly() {
+            return Control.ModifierKeys == Keys.Shift &&
+                GetKeyState(Keys.LWin) >= 0 && GetKeyState(Keys.RWin) >= 0;
+        }
+
+        private void Press(object sender, MouseEventArgs e) {
+            if (!target.IsEmpty) { Cancel(); return; }
+            if (pending || e.Button != MouseButtons.Left || Control.MouseButtons != MouseButtons.Left ||
+                !owner.Capture || !owner.ContainsFocus || !ShiftOnly() || !Bounds.Contains(e.Location)) return;
+            target = Bounds;
+            var size = SystemInformation.DragSize;
+            drag = new Rectangle(e.X - size.Width / 2, e.Y - size.Height / 2, size.Width, size.Height);
+            Application.AddMessageFilter(this);
+        }
+
+        private bool Inside(Point p, MouseButtons buttons) {
+            return owner.Capture && owner.ContainsFocus && Control.MouseButtons == buttons && ShiftOnly() &&
+                target == Bounds && target.Contains(p) && drag.Contains(p);
+        }
+
+        // The focused editor may consume keys before they reach the form.
+        // Observe them only during the press and never swallow input.
+        public bool PreFilterMessage(ref Message m) {
+            const int KeyDown = 0x100, KeyUp = 0x101, SysKeyDown = 0x104, SysKeyUp = 0x105;
+            const int Wheel = 0x20a, HorizontalWheel = 0x20e;
+            if (m.Msg == KeyDown && (Keys)m.WParam.ToInt32() == Keys.ShiftKey &&
+                (m.LParam.ToInt64() & (1L << 30)) != 0) return false; // Auto-repeat.
+            if (m.Msg == KeyDown || m.Msg == KeyUp || m.Msg == SysKeyDown || m.Msg == SysKeyUp ||
+                m.Msg == Wheel || m.Msg == HorizontalWheel) Cancel();
+            return false;
+        }
+
+        private void Cancel() {
+            if (target.IsEmpty) return;
+            target = Rectangle.Empty;
+            Application.RemoveMessageFilter(this);
+        }
+
+        private void Release(object sender, MouseEventArgs e) {
+            if (target.IsEmpty) return;
+            bool valid = e.Button == MouseButtons.Left && Inside(e.Location, MouseButtons.None);
+            Cancel();
+            if (!valid) return;
+            // Let WinForms finish releasing mouse capture before entering a modal loop.
+            pending = true;
+            owner.BeginInvoke(new Action(delegate {
+                try {
+                    if (!owner.IsDisposed && owner.Enabled && owner.ContainsFocus) open();
+                } finally { pending = false; }
+            }));
+        }
+    }
+
     // Preserve the original layout for each DPI/text-scale transition. Repeated
     // relative scaling rounds the same controls over and over and clips labels.
     public sealed class DialogLayout : IDisposable {
@@ -192,6 +284,7 @@ namespace WatchdogAppearance {
         private int lastDpi;
         private bool compact;
         private float lastScale;
+        internal float Scale { get { return lastScale * lastDpi / 96f; } }
         private Rectangle lastWork;
 
         public DialogLayout(Form form) {
@@ -266,7 +359,12 @@ namespace WatchdogAppearance {
                     lastDpi = dpi;
                     lastScale = textScale;
                 }
-                if (picker != null) {
+                if (form is LicenseWindow) {
+                    form.MinimumSize = Size.Empty;
+                    form.ClientSize = new Size(Math.Min(desired.Width, maxWidth), Math.Min(desired.Height, maxHeight));
+                    form.MinimumSize = new Size(Math.Min(form.Width, (int)(380 * scale)),
+                        Math.Min(form.Height, (int)(300 * scale)));
+                } else if (picker != null) {
                     if (compact && maxWidth < 640*scale) desired.Height = (int)(300*scale);
                     picker.MinimumSize = Size.Empty;
                     picker.ClientSize = new Size(Math.Min(desired.Width, maxWidth), Math.Min(desired.Height, maxHeight));
@@ -294,6 +392,25 @@ namespace WatchdogAppearance {
             if (emphasis != null) emphasis.Dispose();
             if (hint != null) hint.Dispose();
             if (mono != null) mono.Dispose();
+        }
+    }
+
+    public sealed class LicenseWindow : Form {
+        protected override void OnLoad(EventArgs e) {
+            base.OnLoad(e);
+            // The appearance handler has now fitted the window to the owner's DPI.
+            CenterToParent();
+        }
+
+        protected override void OnLayout(LayoutEventArgs e) {
+            base.OnLayout(e);
+            if (CancelButton == null || Disposing) return;
+            float scale = Font.Size / (40f / 3);
+            Func<int, int> px = v => (int)Math.Round(v * scale);
+            int w = ClientSize.Width, h = ClientSize.Height;
+            Controls["GalleryHeading"].SetBounds(px(18), px(10), w - px(36), px(36));
+            Controls["LicenseText"].SetBounds(px(18), px(54), w - px(36), Math.Max(1, h - px(116)));
+            ((Control)CancelButton).SetBounds(w - px(118), h - px(48), px(100), px(34));
         }
     }
 
