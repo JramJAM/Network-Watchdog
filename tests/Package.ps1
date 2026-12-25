@@ -27,24 +27,28 @@ function Get-ConfigurationBlock([string]$Folder) {
 
 function Write-PreviousProfile {
     # Only execute reviewed functions from the exact historical asset.
-    $digest = '2bc3d49eddc94490c35b75578f56c1e54a3415ddb1db00e423adb3b089d44a11'
-    $latest = '22ad87fb650070e98003756c5d272fb05ff2a8a7c179b8c2f6676eddec4684c4'
+    $original = '2bc3d49eddc94490c35b75578f56c1e54a3415ddb1db00e423adb3b089d44a11'
+    $release20261219 = '22ad87fb650070e98003756c5d272fb05ff2a8a7c179b8c2f6676eddec4684c4'
+    $release20261221 = '5542e14971bd82944e63d01765af96590cb2f216ca8656a764bc132489ea7c83'
     $old = Join-Path $sandbox 'previous'
     $copy = Join-Path $sandbox 'previous.zip'
     Copy-Item -LiteralPath $PreviousZip -Destination $copy
     $checksum = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
-    if ($checksum -notin $digest, $latest) { throw 'Unrecognized previous Watchdog ZIP.' }
+    if ($checksum -notin $original, $release20261219, $release20261221) { throw 'Unrecognized previous Watchdog ZIP.' }
+    $usesAppFolder = $checksum -ne $original
     [IO.Compression.ZipFile]::ExtractToDirectory($copy, $old)
-    if ($checksum -eq $latest) { $old = Join-Path $old $product }
+    if ($usesAppFolder) { $old = Join-Path $old $product }
     . (Get-ConfigurationBlock $old)
     if ($settingsPath -ne $fixture) { throw 'Unexpected previous profile path.' }
-    $relative = if ($checksum -eq $latest) { 'app/watchdog-settings.ps1' } else { 'data/watchdog-settings.ps1' }
+    $relative = if ($usesAppFolder) { 'app/watchdog-settings.ps1' } else { 'data/watchdog-settings.ps1' }
     $text = [IO.File]::ReadAllText((Join-Path $old $relative))
     $ast = ([scriptblock]::Create($text)).Ast
     $functions = @('Write-SettingsFile')
-    if ($checksum -eq $latest) {
+    if ($usesAppFolder) {
         $functions += @('Get-ContentFingerprint','Get-SettingsRevision')
         $editorState = @{ Revision = ''; Recover = $false }
+    }
+    if ($checksum -eq $release20261219) {
         $catalog = Join-Path $old 'app/modern-color-schemes.json'
         . (Join-Path $moved 'app/watchdog-theme-library.ps1')
         $pending = [ordered]@{}
@@ -68,7 +72,7 @@ function Write-PreviousProfile {
     $values.LOCK_WORKSTATION = $false
     $values.SCHEDULE_SHUTDOWN = $false
     $values.CLOSE_APPS = @(@{ Image = "Sample $([char]0x03A9).exe"; Enabled = $false })
-    if ($checksum -eq $latest) {
+    if ($usesAppFolder) {
         $watchdogDefaults.HISTORY_DAYS = 7
         $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
         $values.HISTORY_DAYS = 3
@@ -187,7 +191,7 @@ try {
         $watchdogDefaults.HISTORY_DAYS = 7
         $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
         $loaded = Read-WatchdogSettings
-        $expectedDays = if (Test-Path (Join-Path $sandbox "previous/$product/app/modern-color-schemes.json")) { 3 } else { 7 }
+        $expectedDays = if (Test-Path -LiteralPath (Join-Path $sandbox "previous/$product/app/watchdog-settings.ps1")) { 3 } else { 7 }
         if ($loaded.RECOVERY_APPS.Count -or $loaded.RECOVERY_COMMANDS.Count) { throw 'Unexpected recovery actions.' }
         if ($loaded.HISTORY_DAYS -ne $expectedDays) { throw 'Unexpected retention period.' }
         if (!$loaded.DRY_RUN -or $loaded.TARGETS -ne '127.0.0.1 localhost' -or $loaded.FAILURE_RULE -ne 'Required' -or

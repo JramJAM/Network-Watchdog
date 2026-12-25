@@ -31,8 +31,9 @@ The test verifies the archive checksum before loading its settings writer,
 saves an isolated profile, then checks the new reader and the saved files.
 For later releases also test an upgrade from the latest distinct published
 Windows ZIP. Check its layout and checksum before adapting the fixture.
-The test also accepts the verified 20261219 ZIP and checks both theme imports
-and the saved history retention period.
+The test also accepts the verified 20261219 and 20261221 Windows ZIPs.
+It checks saved history retention for both and imports the collection bundled
+with the 20261219 version.
 
 Publish only the Windows ZIP. For each requested release, review the public
 manual and screenshots before choosing the reviewed commit. Explain how to

@@ -95,6 +95,11 @@ try {
     # Git path and blob. Keep prior pairs so older snapshots remain checkable.
     $reviewedScreenshots = @(
         # Reviewed PNGs
+        'docs/screenshots/windows-color-themes.png 852299486869e90d8655310f5c6b7a2cdb8faafb'
+        'docs/screenshots/windows-event-history.png 4dc20d180469a4c81fe4a72212309114cc5168a5'
+        'docs/screenshots/windows-failure-response.png 3e4b7d93bb48d04afe4d83fe39c217676bd9a951'
+        'docs/screenshots/windows-monitoring.png 494b2bc8d9b217d929ff3c829a959c4c809d2d30'
+        'docs/screenshots/windows-recovery-response.png 9ba9789800a18f9ad1d7cfadfbcab12373865271'
         'docs/screenshots/linux-monitoring.png 53c6748b329c3bfa2fbedbc2ff25481a151b8dcb'
         'docs/screenshots/theme-gallery.png bee650cfa937551ba8546284cbfaac2a9d3e58d8'
         'docs/screenshots/watchdog-monitoring.png eea74f86f07e0f76ab843d27278383e628214c4c'

@@ -49,30 +49,58 @@ $probe.Add_Tick({
             1 {
                 if ($timer.Enabled) { return }
                 if ($testOutput.Text -notmatch 'Reply from 127\.0\.0\.1') { throw 'Loopback check failed.' }
-                Save-SettingsView 'monitoring.png'
+                Save-SettingsView 'windows-monitoring.png'
                 $tabs.SelectedTab = $response
             }
             2 {
-                Save-SettingsView 'failure-response.png'
-                $tabs.SelectedTab = $history
+                Save-SettingsView 'windows-failure-response.png'
+                $tabs.SelectedTab = $recovery
             }
             3 {
-                Save-SettingsView 'event-history.png'
+                if (!$SkipStartupCheck -or $startupOptions.KeyPath -or
+                    $startupOptions.Folder -ne (Join-Path $sandbox 'Startup')) { throw 'Unsafe Startup path.' }
+                $apply.PerformClick()
+                if (!$startupButton.Enabled) { throw 'Isolated Apply failed.' }
+                Save-SettingsView 'windows-recovery-response.png'
+                $tabs.SelectedTab = $history
+            }
+            4 {
+                $startupButton.PerformClick()
+                if ($startupButton.Enabled) { throw 'Isolated Disable failed.' }
+                Save-SettingsView 'windows-event-history.png'
                 $probe.Stop()
+                # The capture timer predates the editor's per-monitor DPI context.
+                $priorContext = [WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
                 $galleryTimer = [Windows.Forms.Timer]@{ Interval = 400 }
+                $capture.Resized = $false
                 $galleryTimer.Add_Tick({
-                    $galleryTimer.Stop()
+                    $tickContext = [WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
                     $popup = [Windows.Forms.Application]::OpenForms['ThemePicker']
                     try {
                         if (!$popup) { throw 'Missing gallery.' }
                         $form = $popup
-                        $popup.ClientSize = [Drawing.Size]::new(760,440)
-                        Save-SettingsView 'theme-gallery.png'
-                    } catch { $capture.Error = $_ }
-                    finally { if ($popup) { $popup.Close() } }
+                        if (!$capture.Resized) {
+                            $scale = $popup.Font.Size / (40 / 3)
+                            $popup.ClientSize = [Drawing.Size]::new([int](760*$scale), [int](440*$scale))
+                            $capture.Resized = $true
+                            return
+                        }
+                        $galleryTimer.Stop()
+                        if (!$popup.ClientRectangle.Contains($popup.Controls['DoneTheme'].Bounds)) {
+                            throw 'Theme picker footer missing.'
+                        }
+                        Save-SettingsView 'windows-color-themes.png'
+                    } catch { $capture.Error = $_; $galleryTimer.Stop() }
+                    finally {
+                        [void][WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext($tickContext)
+                        if (!$galleryTimer.Enabled -and $popup) { $popup.Close() }
+                    }
                 })
                 try { $galleryTimer.Start(); $paletteButton.PerformClick() }
-                finally { $galleryTimer.Dispose() }
+                finally {
+                    $galleryTimer.Dispose()
+                    [void][WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext($priorContext)
+                }
                 $close.PerformClick()
             }
         }
@@ -91,6 +119,7 @@ try {
     . ([scriptblock]::Create($block.Groups[1].Value))
     if ($watchdogDirectory -ne (Join-Path $sandbox 'NetworkWatchdog')) { throw 'Unsafe profile path.' }
     [void][IO.Directory]::CreateDirectory($watchdogDirectory)
+    [IO.File]::WriteAllText((Join-Path $watchdogDirectory 'appearance.txt'), 'Dark')
     # Show a small synthetic theme collection in the private gallery.
     $samples = @(foreach ($kind in 'light','dark') {
         $colors = if ($kind -eq 'light') { @('#FBF8EE','#24353E','#006452','#E5F4EF','#53756B') }
@@ -111,6 +140,11 @@ try {
         (ConvertTo-Json -InputObject @{schemaVersion=2; themes=$samples} -Depth 6))
     $example = Read-WatchdogSettings
     $example.CLOSE_APPS = @(@{ Image = 'Example Player.exe'; Enabled = $true }, @{ Image = 'Example Editor.exe'; Enabled = $false })
+    $example.RECOVERY_APPS = @(
+        @{ Value = 'C:\Tools\Status Board.exe'; Enabled = $true }
+        @{ Value = 'C:\Tools\Connection Report.exe'; Enabled = $false }
+    )
+    $example.RECOVERY_COMMANDS = @(@{ Value = 'echo All hosts are back online'; Enabled = $true })
     [IO.File]::WriteAllText($settingsPath, ($example | ConvertTo-Json -Depth 4))
     # Generate the history through the real event writer with simulated replies.
     $code = [scriptblock]::Create(($batch -split '(?m)^:embedded_supervisor\r?\n',2)[1])
@@ -123,6 +157,7 @@ try {
         . ([scriptblock]::Create($definition.Extent.Text))
     }
     function Test-WatchdogReply { $replyReceived }
+    function Start-WatchdogRecoveryAction { throw 'Unexpected recovery launch.' }
     function Invoke-WatchdogCommand { throw 'Unexpected command.' }
     function Start-Process { throw 'Unexpected process launch.' }
     function Stop-Process { throw 'Unexpected process operation.' }
@@ -136,7 +171,7 @@ try {
     $probe.Start()
     . $editor -SkipStartupCheck
     if ($capture.Error) { throw $capture.Error }
-    if ($capture.Step -ne 4) { throw 'Capture interrupted.' }
+    if ($capture.Step -ne 5) { throw 'Capture interrupted.' }
 } finally {
     $env:LOCALAPPDATA = $original
     $probe.Dispose()
