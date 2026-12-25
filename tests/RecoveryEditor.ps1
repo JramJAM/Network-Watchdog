@@ -16,7 +16,7 @@ $trial = @{ Step = 'Start'; Error = $null; Files = @() }
 function Test-RecoveryConfirmation {
     $review = @{ Message = '' }
     function Show-SettingsNotice($caption,$message,$action) {
-        if ($caption -ne 'Review before saving') { throw 'Wrong live recovery confirmation.' }
+        if ($caption -cne 'Review before applying' -or $action -cne 'Apply settings') { throw 'Wrong live recovery confirmation.' }
         $review.Message = $message
         return $false
     }
@@ -44,7 +44,7 @@ function Invoke-RecoveryEditor($button, $original, $replacement, [switch]$Cancel
 
 $probe.Add_Tick({
     try {
-        if ($settingsPath -ne $fixture) { throw 'Expected isolated Settings profile.' }
+        if ($startupOptions.Folder -ne (Join-Path $sandbox 'Startup') -or $settingsPath -ne $fixture) { throw 'Expected isolated Settings profile.' }
         if ($trial.Step -eq 'Editor') {
             $window = [Windows.Forms.Application]::OpenForms['RecoveryEditor']
             $field = $window.Controls.Find('RecoveryValue',$true)[0]
@@ -105,12 +105,12 @@ $probe.Add_Tick({
         Invoke-RecoveryEditor $editRecoveryCommand $sampleCommands[0] $sampleCommands[2]
         Test-RecoveryConfirmation
         $tabs.SelectedTab = $monitor
-        $save.PerformClick()
+        $apply.PerformClick()
         $stored = Read-WatchdogSettings
         if (!$stored.DRY_RUN -or $stored.RECOVERY_APPS.Count -ne 2 -or $stored.RECOVERY_COMMANDS.Count -ne 2 -or
             $stored.RECOVERY_APPS[0].Value -cne $sampleApps[2] -or $stored.RECOVERY_APPS[1].Value -cne $sampleApps[1] -or
             $stored.RECOVERY_COMMANDS[0].Value -cne $sampleCommands[2] -or $stored.RECOVERY_COMMANDS[1].Value -cne $sampleCommands[1]) {
-            throw 'Save from Monitoring lost recovery edits.'
+            throw 'Apply from Monitoring lost recovery edits.'
         }
         $before = [IO.File]::ReadAllText($fixture)
         $tabs.SelectedTab = $recovery
@@ -121,7 +121,7 @@ $probe.Add_Tick({
         Set-FormValues $stored
         foreach ($list in $recoveryApps,$recoveryCommands) {
             if ($list.Items.Count -ne 2 -or $list.Items[0].Checked -or !$list.Items[1].Checked) {
-                throw 'Editing, saving or reloading changed enabled states.'
+                throw 'Editing, applying or reloading changed enabled states.'
             }
         }
         if ($recoveryApps.Items[0].Text -cne $sampleApps[2] -or $recoveryCommands.Items[0].Text -cne $sampleCommands[2]) {
@@ -137,7 +137,7 @@ $probe.Add_Tick({
         $removeRecoveryApp.PerformClick()
         Select-RecoveryRow $recoveryCommands 1
         $removeRecoveryCommand.PerformClick()
-        $save.PerformClick()
+        $apply.PerformClick()
         $remaining = Read-WatchdogSettings
         if ($remaining.RECOVERY_APPS.Count -ne 1 -or $remaining.RECOVERY_COMMANDS.Count -ne 1 -or
             $remaining.RECOVERY_APPS[0].Value -cne $sampleApps[2] -or $remaining.RECOVERY_APPS[0].Enabled -or
@@ -145,7 +145,7 @@ $probe.Add_Tick({
             throw 'Removal did not preserve just the disabled entries.'
         }
         $reset.PerformClick()
-        $save.PerformClick()
+        $apply.PerformClick()
         $restored = Read-WatchdogSettings
         if ($restored.RECOVERY_APPS.Count -or $restored.RECOVERY_COMMANDS.Count) { throw 'Recovery defaults did not persist.' }
         $trial.Step = 'Done'
@@ -167,8 +167,11 @@ try {
 } finally {
     $probe.Dispose()
     $env:LOCALAPPDATA = $originalData
+    $testStartup = Join-Path $sandbox 'Startup'
+    [IO.File]::Delete((Join-Path $testStartup 'JAM Network Watchdog.bat'))
+    if ([IO.Directory]::Exists($testStartup)) { [IO.Directory]::Delete($testStartup) }
     [IO.File]::Delete($fixture)
     if ([IO.Directory]::Exists($directory)) { [IO.Directory]::Delete($directory) }
     if ([IO.Directory]::Exists($sandbox)) { [IO.Directory]::Delete($sandbox) }
 }
-Write-Output 'PASS: recovery lists, shared dry run, add, cancel, edit, save, reload, unsaved edits, remove and reset.'
+Write-Output 'PASS: recovery lists, shared dry run, add, cancel, edit, Apply, reload, unsaved edits, remove and reset.'

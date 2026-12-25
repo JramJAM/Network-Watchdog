@@ -6,12 +6,12 @@ the built-in .NET Framework, including Windows Forms. The Git tests also
 require Git for Windows. No separate build step is needed for the editor.
 Windows PowerShell compiles the C# helper when loading the theme.
 
-**Do not run the regular monitor as a test.** It can add a Startup copy
-and trigger live actions. Older launchers can ignore arguments, including
+**Do not run the regular monitor as a test.** It can trigger live actions.
+Older launchers can add a Startup copy and ignore arguments, including
 `--check`. Use only the matching launcher from the reviewed checkout.
 
 ```powershell
-foreach ($name in 'Smoke','Core','Monitor','Recovery','RecoveryEditor','Startup','AppEditor','Settings','Palette','Launch','Privacy','Sync','Package') {
+foreach ($name in 'Smoke','Core','Monitor','WorkerLifetime','Recovery','RecoveryEditor','Startup','AppEditor','Settings','Palette','Launch','Privacy','Sync','Package') {
     powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File ".\tests\$name.ps1"
     if ($LASTEXITCODE) { throw "$name failed." }
 }
@@ -26,14 +26,15 @@ real network outages, system shutdown or a live update to Windows Startup.
 | --- | --- |
 | Smoke | Both launchers, PowerShell parsing, configuration, legacy app groups, dry run, simulated process matching and Windows appearance |
 | Core | Defaults, host validation, grace periods, failure rules, counters, countdown expiry and recovery with simulated replies |
-| Monitor | Simulated Startup in a private test folder, thresholds, all three rules, interruption, recovery, countdowns, internal errors, damaged profiles, event privacy and log rotation |
+| Monitor | Thresholds, all three rules, interruption, recovery, countdowns, internal errors, damaged profiles, event privacy and log rotation |
+| WorkerLifetime | Bounded dry-run CMD and PowerShell processes, launcher replacement and deletion across rounds, retry, simulated interruption and launch-time settings |
 | Recovery | Outage thresholds, all-host recovery, repeated outages, worker state, simulated launches, failure isolation, command quoting and private log messages |
-| RecoveryEditor | Checked app and command lists, editing, canceling, shared dry run, live warnings, save, reload and reset |
-| Startup | Enable and disable startup in a disposable folder and registry key, protect unrelated files, preserve manual launches and unsaved edits, simulate sign-out without ending a Windows session |
-| AppEditor | Running-app picker with one test process, synthetic file choices, keyboard focus, edit, selection, save, reset and future app fields |
+| RecoveryEditor | Checked app and command lists, editing, canceling, shared dry run, live warnings, Apply, reload and reset |
+| Startup | Apply and Disable in a disposable folder and registry key, two-version upgrade, duplicate handling, rollback, legacy monitor protection and unsaved edits |
+| AppEditor | Running-app picker with one test process, synthetic file choices, keyboard focus, edit, selection, Apply, reset and future app fields |
 | Settings | Appearance simulations, text scaling, tab routing, saved history retention, opening cleanup, loopback and cancellation, damaged and older files, backups, unsaved edits, stale writes and canceled live actions |
 | Palette | Generated themes, toolbar and footer layout, single and collection imports, cancellation, removal, saved preferences, damaged files and contrast overrides |
-| Launch | Actual batch entry points, one isolated loopback round without Startup, single editor, accessible Save, reopen and exit |
+| Launch | Actual batch entry points, one isolated loopback round without Startup, single editor, accessible Apply in a separate isolated process, reinstall, reopen and exit |
 | Privacy | Staged and outgoing snapshots, identities, local values, credentials, screenshot approvals and unsafe intermediate commits in a disposable repository |
 | Sync | Offline simulated GitHub metadata and two local repositories, reviewed ranges, safe fast-forwards, destination checks, divergence, tag preservation and privacy |
 | Package | Temporary portable build, extraction, exact contents, comparison with the staged folder, screenshot decoding, safe defaults, moving the application and collision protection |

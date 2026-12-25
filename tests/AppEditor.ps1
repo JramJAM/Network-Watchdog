@@ -24,7 +24,7 @@ function Assert-TabOrder($window, $controls) {
 }
 $probe.Add_Tick({
     try {
-        if ($settingsPath -ne $fixture -or !$dryRun.Checked) { throw 'Expected isolated dry run.' }
+        if ($startupOptions.Folder -ne (Join-Path $sandbox 'Startup') -or $settingsPath -ne $fixture -or !$dryRun.Checked) { throw 'Expected isolated dry run.' }
         if ($test.Step -eq 'Start') {
             if ($form.Text -cne 'JAM Network Watchdog Settings' -or $title.Text -cne 'JAM Network Watchdog Settings' -or
                 $historyBox.AccessibleName -cne 'JAM Network Watchdog event history') {
@@ -36,8 +36,12 @@ $probe.Add_Tick({
             if ($hostBox.Text -ne '127.0.0.1' -or $requiredBox.Text -or $appList.Items.Count) {
                 throw 'First run must show only loopback and no apps.'
             }
+            if ($apply.AccessibleName -cne 'Apply' -or $apply.Text -cne 'Apply' -or !$apply.Enabled -or
+                $startupButton.Enabled -or $startupButton.AccessibleName -cne 'Disable at startup') {
+                throw 'Expected accessible Apply and unavailable Disable at startup before first use.'
+            }
             Assert-TabOrder $form @($tabs,$hostBox,$testButton,$testOutput,$ruleBox,$inputs.STARTUP_GRACE_SECONDS,
-                $inputs.HOST_PING_DELAY,$inputs.NORMAL_INTERVAL,$inputs.MAX_FAILS,$reset,$save,$close,$startupButton)
+                $inputs.HOST_PING_DELAY,$inputs.NORMAL_INTERVAL,$inputs.MAX_FAILS,$reset,$apply,$close)
             $tabs.SelectedTab = $history
             Assert-TabOrder $form @($tabs,$historyBox,$refresh,$historyDays,$reset)
             if ($historyDays.AccessibleName -cne 'Days to keep' -or $historyDays.Minimum -ne 1 -or
@@ -50,18 +54,23 @@ $probe.Add_Tick({
                 throw 'Days to keep must fit at the right end of the Refresh row.'
             }
             $tabs.SelectedTab = $monitor
-            # Saving the Monitoring tab alone should preserve the unseen list.
+            # Applying the Monitoring tab alone should preserve the unseen list.
             $example = Read-WatchdogSettings
             $example.TARGETS = 'localhost'
             $example.CLOSE_APPS = @(@{ Image = 'Example Saved.exe'; Enabled = $true })
             $script:watchdogAppExtras['Example Saved.exe'] = [ordered]@{ Future = @{ Option = 7 } }
             Set-FormValues $example
-            $test.Step = 'Save'
-            $save.PerformClick()
+            $test.Step = 'Apply'
+            $apply.PerformClick()
+            if (!$startupButton.Enabled -or $startupButton.Text -cne 'Disable at startup' -or
+                ![IO.File]::Exists((Join-Path $sandbox 'Startup\JAM Network Watchdog.bat'))) {
+                throw 'Apply did not install the simulated Startup copy or enable its removal.'
+            }
+            Assert-TabOrder $form @($reset,$apply,$close,$startupButton)
             $saved = Read-WatchdogSettings
             if ($saved.TARGETS -ne 'localhost' -or $saved.CLOSE_APPS.Count -ne 1 -or
                 !$saved.CLOSE_APPS[0].Enabled -or $saved.CLOSE_APPS[0].Image -cne 'Example Saved.exe') {
-                throw 'Saving without visiting Failure response lost apps.'
+                throw 'Applying without visiting Failure response lost apps.'
             }
             $tabs.SelectedTab = $response
             Assert-TabOrder $form @($tabs,$dryRun,$lock,$shutdown,$inputs.COUNTDOWN_INTERVAL,$inputs.SHUTDOWN_DELAY_MINUTES,
@@ -88,14 +97,14 @@ $probe.Add_Tick({
             if ($test.Error) { return }
             $tabs.SelectedTab = $history
             $historyDays.Value = 9999
-            $test.Step = 'Save'
-            $save.PerformClick()
+            $test.Step = 'Apply'
+            $apply.PerformClick()
             $stored = Read-WatchdogSettings
             if ($stored.HISTORY_DAYS -ne 9999 -or ([IO.File]::ReadAllText($fixture) | ConvertFrom-Json).HISTORY_DAYS -ne 9999) {
-                throw 'Save did not persist the selected history retention period.'
+                throw 'Apply did not persist the selected history retention period.'
             }
             if ($stored.CLOSE_APPS.Count -ne 4 -or $stored.CLOSE_APPS[3].Enabled -or
-                $stored.CLOSE_APPS[3].Image -cne 'Renamed.exe') { throw 'Edit or save failed.' }
+                $stored.CLOSE_APPS[3].Image -cne 'Renamed.exe') { throw 'Edit or Apply failed.' }
             if ($script:watchdogAppExtras['Example Saved.exe'].Future.Option -ne 7 -or
                 $script:watchdogAppExtras['Renamed.exe'].Future.Option -ne 8) { throw 'Unchecking or renaming lost app metadata.' }
             $historyDays.Value = 2
@@ -113,12 +122,12 @@ $probe.Add_Tick({
             if ($hostBox.Text -ne '127.0.0.1' -or $requiredBox.Text -or $appList.Items.Count -or !$dryRun.Checked) {
                 throw 'Restore defaults must show loopback, no apps and dry run.'
             }
-            if ([IO.File]::ReadAllText($fixture) -cne $beforeReset) { throw 'Reset changed settings before Save.' }
-            $save.PerformClick()
+            if ([IO.File]::ReadAllText($fixture) -cne $beforeReset) { throw 'Reset changed settings before Apply.' }
+            $apply.PerformClick()
             $restored = Read-WatchdogSettings
-            if ($restored.HISTORY_DAYS -ne 7) { throw 'Saving restored defaults did not retain the seven-day period.' }
+            if ($restored.HISTORY_DAYS -ne 7) { throw 'Applying restored defaults did not retain the seven-day period.' }
             if ($restored.TARGETS -ne '127.0.0.1' -or $restored.CLOSE_APPS.Count -or !$restored.DRY_RUN) {
-                throw 'Could not save safe defaults.'
+                throw 'Could not apply safe defaults.'
             }
             $test.Step = 'Done'
             $close.PerformClick()
@@ -143,6 +152,7 @@ $probe.Add_Tick({
         foreach ($window in @([Windows.Forms.Application]::OpenForms)) { $window.Dispose() }
     }
 })
+if (Test-Path -LiteralPath $sandbox) { throw 'Test directory already exists.' }
 try {
     [void][IO.Directory]::CreateDirectory($directory)
     $env:LOCALAPPDATA = $sandbox
@@ -153,9 +163,12 @@ try {
 } finally {
     $probe.Dispose()
     $env:LOCALAPPDATA = $originalData
+    $testStartup = Join-Path $sandbox 'Startup'
+    [IO.File]::Delete((Join-Path $testStartup 'JAM Network Watchdog.bat'))
+    if ([IO.Directory]::Exists($testStartup)) { [IO.Directory]::Delete($testStartup) }
     [IO.File]::Delete($fixture)
     if ([IO.Directory]::Exists($directory)) { [IO.Directory]::Delete($directory) }
     if ([IO.Directory]::Exists($sandbox)) { [IO.Directory]::Delete($sandbox) }
     if (Test-Path -LiteralPath $sandbox) { throw "Test directory remains at $sandbox" }
 }
-Write-Output 'PASS: tab order, history retention, picker, validation, edit, file selection, check marks, metadata, save, remove and reset.'
+Write-Output 'PASS: tab order, history retention, picker, validation, edit, file selection, check marks, metadata, Apply, remove and reset.'

@@ -59,10 +59,10 @@ function Test-ThemeCatalog {
         if (!$actual.Custom -or $actual.Dark -ne $palette.Dark -or $modeButton.ShowSun -eq $palette.Dark -or
             $form.BackColor.ToArgb() -ne $palette.Roles.surface.ToArgb() -or
             $hostBox.BackColor.ToArgb() -ne $palette.Roles.inputBackground.ToArgb() -or
-            $save.BackColor.ToArgb() -ne $palette.Roles.primaryAction.ToArgb()) {
+            $apply.BackColor.ToArgb() -ne $palette.Roles.primaryAction.ToArgb()) {
             throw "Theme $i did not reach the editor."
         }
-        foreach ($control in $hostBox,$appList,$save,$historyBox,$ruleBox,$paletteButton,$modeButton) {
+        foreach ($control in $hostBox,$appList,$apply,$historyBox,$ruleBox,$paletteButton,$modeButton) {
             if ([WatchdogAppearance.NativeTheme]::Contrast($control.BackColor,$control.ForeColor) -lt 4.5) {
                 throw "Low contrast in theme $i on $($control.AccessibleName)."
             }

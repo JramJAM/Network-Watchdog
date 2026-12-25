@@ -18,7 +18,7 @@ Run [the application tests](../tests/README.md) and the package test below.
 Use a fresh Windows PowerShell process. The test builds a disposable ZIP,
 checks its contents, extracts and moves it, reads the clean defaults, checks
 that a second build cannot overwrite the first and removes its workspace.
-It never installs a Startup copy.
+Apply runs only against a simulated Startup folder.
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\tests\Package.ps1 -Launch
@@ -38,9 +38,11 @@ Publish only the Windows ZIP. For each requested release, review the public
 manual and screenshots before choosing the reviewed commit. Explain how to
 extract the entire ZIP into a new folder and point Settings shortcuts to the new
 `JAM Network Watchdog\settings.bat`. Keep the old folder until the user has
-verified the shared settings. Retain the safe stopping steps for older
-Startup copies. Closing a running monitor window can trigger live actions,
-and extracting a new version leaves existing Startup copies in place.
+verified the shared settings. Explain that Apply saves the profile and
+installs or updates Startup. Disable at startup removes the launcher and
+leaves a running monitor alone. Extracting a ZIP leaves Startup unchanged.
+Keep the safe stopping steps for older monitors that still need their
+original file. Closing a running monitor window can trigger live actions.
 
 ## Build from a reviewed commit
 
@@ -63,8 +65,9 @@ and extracting a new version leaves existing Startup copies in place.
    three entries with this case, `JAM Network Watchdog.bat`, `settings.bat`
    and `app/`. Verify that `settings.bat` matches the reviewed
    `JAM Network Watchdog Settings.bat` byte for byte and opens
-   `app/watchdog-settings.ps1` directly. Check `app/` for the five PowerShell
-   scripts (including `watchdog-recovery.ps1` and `watchdog-theme-library.ps1`), C# helper, `LICENSE`, `README.md` and
+   `app/watchdog-settings.ps1` directly. Check `app/` for the six PowerShell
+   scripts (including `watchdog-recovery.ps1`, `watchdog-startup.ps1` and
+   `watchdog-theme-library.ps1`), C# helper, `LICENSE`, `README.md` and
    referenced screenshots. Exclude all theme catalogs and user profile files.
    The `-TestWorkingTree` build option is for local tests only.
 4. Extract that exact ZIP outside the checkout. Test clean startup and a

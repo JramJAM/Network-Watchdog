@@ -18,7 +18,7 @@ function New-RecoveryList($caption, $description, $x) {
     [void]$list.Columns.Add($caption, -2)
     $recovery.Controls.Add($list)
     $list.Add_ItemCheck({
-        if ($this.Focused) { $status.Text = 'Recovery selection changed. Click Save to apply it.' }
+        if ($this.Focused) { $status.Text = 'Recovery selection changed. Click Apply to save it.' }
     })
     return $list
 }
@@ -82,8 +82,8 @@ function Add-RecoveryApps {
         $added++
     }
     Update-RecoveryControls
-    $status.Text = if ($added -eq $files.Count) { 'Recovery apps added. Click Save to apply.' }
-        else { "Added $added of $($files.Count) apps. Skipped duplicates or invalid paths. Click Save to apply." }
+    $status.Text = if ($added -eq $files.Count) { 'Recovery apps added. Click Apply to save.' }
+        else { "Added $added of $($files.Count) apps. Skipped duplicates or invalid paths. Click Apply to save." }
 }
 
 function Show-RecoveryEditor($list, $item) {
@@ -148,14 +148,14 @@ function Show-RecoveryEditor($list, $item) {
         }
         Update-RecoveryControls
         $item.EnsureVisible()
-        $status.Text = 'Recovery action changed. Click Save to apply it.'
+        $status.Text = 'Recovery action changed. Click Apply to save it.'
     } finally { $dialog.Dispose() }
 }
 
 function Remove-RecoveryRows($list) {
     foreach ($item in @($list.SelectedItems)) { $item.Remove() }
     Update-RecoveryControls
-    $status.Text = 'Recovery actions removed. Click Save to apply the change.'
+    $status.Text = 'Recovery actions removed. Click Apply to save the change.'
 }
 
 # Dot-source this function in Settings so the controls share the editor scope.

@@ -9,10 +9,12 @@ try {
     . (Join-Path $PSScriptRoot 'watchdog-theme.ps1')
     . (Join-Path $PSScriptRoot 'watchdog-recovery.ps1')
     $watchdogPath = Join-Path (Split-Path -Parent $PSScriptRoot) "$productName.bat"
-    $source = [IO.File]::ReadAllText($watchdogPath)
+    $launcherBytes = [IO.File]::ReadAllBytes($watchdogPath)
+    $source = [Text.Encoding]::UTF8.GetString($launcherBytes)
     $config = [regex]::Match($source, '(?ms)^# BEGIN WATCHDOG CONFIGURATION\r?\n(.*?)^# END WATCHDOG CONFIGURATION\s*$')
     if (!$config.Success) { throw 'Missing settings definitions.' }
     . ([scriptblock]::Create($config.Groups[1].Value))
+    $startupScript = Join-Path $PSScriptRoot 'watchdog-startup.ps1'
     # Retention is an editor preference, independent of live monitoring actions.
     $watchdogDefaults.HISTORY_DAYS = 7
     $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
@@ -33,6 +35,8 @@ function Get-SettingsRevision {
     try { Get-ContentFingerprint ([IO.File]::ReadAllBytes($settingsPath)) }
     catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return '' }
 }
+
+. $startupScript
 
 # A second launch brings the existing editor for this Windows profile to the front.
 $profileKey = Get-ContentFingerprint ([Text.Encoding]::Unicode.GetBytes($watchdogDirectory.ToUpperInvariant()))
@@ -288,7 +292,7 @@ $historyBox = Add-TextBox $history "$productName event history" 12 86 920 286
 $historyBox.ReadOnly = $true
 $refresh = Add-Button $history 'Refresh' 12 421 122
 $historyStatus = Add-Label $history '' 150 427 550 25
-$historyHint = Add-Label $history 'Save to filter the view. Older events are deleted the next time Settings opens. One day is 24 hours.' 12 384 920 28
+$historyHint = Add-Label $history 'Apply to filter the view. Older events are deleted the next time Settings opens. One day is 24 hours.' 12 384 920 28
 $historyHint.Name = 'Hint'
 $daysLabel = Add-Label $history 'Days to keep' 707 427 125 25
 $daysLabel.TextAlign = 'TopRight'
@@ -305,18 +309,21 @@ $history.Controls.Add($historyDays)
 $inputs.HISTORY_DAYS = $historyDays
 
 Add-Rule $form 0 577 960 1
-$status = Add-Label $form "Saved settings take effect when $productName restarts." 192 581 490 48
+$status = Add-Label $form 'Apply saves your settings and adds Watchdog to Windows Startup.' 192 581 490 48
 $status.TextAlign = 'MiddleLeft'
 $status.Name = $hostHint.Name = $ruleHint.Name = 'Hint'
-$startupStatus = Add-Label $form 'Disabling startup keeps any current monitor running until you sign out.' 20 626 728 46
+$startupStatus = Add-Label $form '' 20 626 728 46
 $startupStatus.TextAlign = 'MiddleLeft'
 $startupButton = Add-Button $form 'Disable at startup' 766 633 174
-$startupButton.AccessibleDescription = 'Disable automatic startup at future Windows sign-ins. Current monitoring continues.'
+$startupButton.Enabled = $false
+$modeTip.SetToolTip($startupButton, 'Remove the Startup copy without stopping Watchdog or applying edits.')
 $reset = Add-Button $form 'Restore defaults' 20 590 158
-$save = Add-Button $form 'Save' 698 590 116
-$save.Name = 'Emphasis'
+$apply = Add-Button $form 'Apply' 698 590 116
+$apply.Name = 'Emphasis'
+$apply.AccessibleDescription = 'Save and install the current Watchdog launcher for Windows sign-in. Running monitors keep their settings.'
+$modeTip.SetToolTip($apply, $apply.AccessibleDescription)
 $close = Add-Button $form 'Close' 828 590 112
-Set-TabOrder @($paletteButton,$modeButton,$tabs,$reset,$save,$close,$startupButton)
+Set-TabOrder @($paletteButton,$modeButton,$tabs,$reset,$apply,$close,$startupButton)
 Set-TabOrder @($hostBox,$testButton,$testOutput,$ruleBox,$requiredBox,$inputs.STARTUP_GRACE_SECONDS,
     $inputs.HOST_PING_DELAY,$inputs.NORMAL_INTERVAL,$inputs.MAX_FAILS)
 Set-TabOrder @($dryRun,$lock,$shutdown,$inputs.COUNTDOWN_INTERVAL,$inputs.SHUTDOWN_DELAY_MINUTES,
@@ -428,7 +435,7 @@ function Show-AppEditor($item) {
                 $item = Add-AppItem $image $true
             }
             Select-AppItem $item
-            $status.Text = 'App list changed. Click Save to apply it.'
+            $status.Text = 'App list changed. Click Apply to save it.'
         }
     } catch {
         Show-SettingsError 'The app editor could not open. Try Browse to choose app files instead.'
@@ -450,11 +457,11 @@ function Add-AppFiles([string[]]$names) {
         }
     }
     if ($item) { Select-AppItem $item }
-    $status.Text = "Added $added of $($names.Count). Existing entries kept their check marks. Click Save to apply."
+    $status.Text = "Added $added of $($names.Count). Existing entries kept their check marks. Click Apply to save."
 }
 $appList.Add_SelectedIndexChanged({ Update-AppControls })
 $appList.Add_ItemCheck({
-    if ($appList.Focused) { $status.Text = 'App selection changed. Click Save to apply it.' }
+    if ($appList.Focused) { $status.Text = 'App selection changed. Click Apply to save it.' }
 })
 $addApp.Add_Click({ Show-AppEditor $null })
 $editApp.Add_Click({ Show-AppEditor $appList.SelectedItems[0] })
@@ -474,11 +481,11 @@ $browseApps.Add_Click({
 $removeApp.Add_Click({
     foreach ($item in @($appList.SelectedItems)) { $item.Remove() }
     Update-AppControls
-    $status.Text = 'App list changed. Click Save to apply it.'
+    $status.Text = 'App list changed. Click Apply to save it.'
 })
 $uncheckApps.Add_Click({
     foreach ($item in $appList.Items) { $item.Checked = $false }
-    $status.Text = 'No apps checked. Click Save to apply this selection.'
+    $status.Text = 'No apps checked. Click Apply to save this selection.'
 })
 
 function Set-FormValues($values) {
@@ -565,7 +572,7 @@ function Confirm-SettingsChange($values) {
         $openCount = @($values.RECOVERY_APPS | Where-Object Enabled).Count
         $commandCount = @($values.RECOVERY_COMMANDS | Where-Object Enabled).Count
         if ($openCount -or $commandCount) {
-            $warnings += "Recovery response will run once all hosts reply after an outage. Apps to open: $openCount. Commands to run: $commandCount. Save only actions you trust."
+            $warnings += "Recovery response will run once all hosts reply after an outage. Apps to open: $openCount. Commands to run: $commandCount. Apply only actions you trust."
         }
         $images = @($values.CLOSE_APPS | Where-Object Enabled | ForEach-Object Image)
         if ($values.LOCK_WORKSTATION -or $values.SCHEDULE_SHUTDOWN -or $images.Count) {
@@ -579,11 +586,12 @@ function Confirm-SettingsChange($values) {
         }
     }
     if (!$warnings.Count) { return $true }
-    return Show-SettingsNotice 'Review before saving' ($warnings -join [Environment]::NewLine) 'Save settings'
+    $warnings += 'Apply saves these settings and installs Watchdog for your next Windows sign-in. Current monitoring continues unchanged.'
+    return Show-SettingsNotice 'Review before applying' ($warnings -join [Environment]::NewLine) 'Apply settings'
 }
 function Confirm-DiscardEdits {
     if ((Get-FormValues | ConvertTo-Json -Depth 5 -Compress) -ceq $editorState.Saved) { return $true }
-    return Show-SettingsNotice 'Unsaved changes' 'Discard the changes you have made since the last save?' 'Discard'
+    return Show-SettingsNotice 'Unsaved changes' 'Discard your edits? Choose Cancel to go back and use Apply to save them and enable startup.' 'Discard'
 }
 
 $ruleBox.Add_SelectedIndexChanged({ Update-RuleControls })
@@ -597,7 +605,7 @@ $tabs.Add_SelectedIndexChanged({
 $reset.Add_Click({
     if (Confirm-DiscardEdits) {
         Set-FormValues $watchdogDefaults
-        $status.Text = 'Defaults loaded. Click Save to apply them.'
+        $status.Text = 'Defaults loaded. Click Apply to save them.'
     }
 })
 $form.Add_FormClosing({
@@ -608,8 +616,9 @@ $form.Add_FormClosing({
         $sender.DialogResult = 'None'
     }
 })
-$save.Add_Click({
-    $save.Enabled = $false
+$apply.Add_Click({
+    $startupOptions.Busy = $true
+    $apply.Enabled = $startupButton.Enabled = $false
     try {
         $values = Get-FormValues
         try { $validated = ConvertTo-WatchdogSettings $values }
@@ -620,19 +629,22 @@ $save.Add_Click({
         for ($i = 0; $i -lt $appList.Items.Count; $i++) {
             Merge-AdditionalFields $validated.CLOSE_APPS[$i] $appList.Items[$i].Tag
         }
-        Write-SettingsFile $settingsPath ($validated | ConvertTo-Json -Depth 100)
+        Invoke-WatchdogStartupChange -Values $validated
         $editorState.HistoryDays = $validated.HISTORY_DAYS
         if ($tabs.SelectedTab -eq $history) { Update-EventHistory }
         $editorState.Saved = $values | ConvertTo-Json -Depth 5 -Compress
         $status.Text = if ($editorState.Recover) {
-            'Saved. A recovery copy is in your local NetworkWatchdog folder.'
-        } else { "Saved. Changes take effect when $productName restarts." }
+            'Applied. A recovery copy is in your local NetworkWatchdog folder.'
+        } else { 'Applied for the next start. Current monitoring is unchanged.' }
         $editorState.Recover = $false
-    } catch [InvalidOperationException] {
-        Show-SettingsError 'Settings changed or could not be read. Copy any edits you need, then reopen Settings.'
     } catch {
-        Show-SettingsError 'Your edits are still here. Check the local settings folder permissions and free space, then try saving again.'
-    } finally { $save.Enabled = $true }
+        Show-StartupFailure $_
+    } finally {
+        $startupOptions.Busy = $false
+        $apply.Enabled = $true
+        Update-StartupButton
+        Show-StartupCleanupWarning
+    }
 })
 
 $hostTest = @{ Names = @(); Index = 0; Task = $null; Ping = $null }
@@ -708,7 +720,7 @@ try {
     $editorState.Recover = $script:legacyAppSelection
     $editorState.Extra = $script:watchdogExtraSettings
     if ($script:missingAppGroups) {
-        $status.Text = 'Older app groups unavailable. Dry run is on. Choose apps again before saving.'
+        $status.Text = 'Older app groups unavailable. Dry run is on. Choose apps again before applying.'
     } elseif ([IO.File]::Exists($settingsPath)) {
         $status.Text = 'Loaded saved settings from this Windows account. All copies share them.'
     }
@@ -716,200 +728,35 @@ try {
     Set-FormValues $watchdogDefaults
     $dryRun.Checked = $true
     $editorState.Recover = $true
-    $status.Text = 'Saved settings could not be read. Review dry-run defaults and save to repair.'
+    $status.Text = 'Saved settings could not be read. Review dry-run defaults and use Apply to repair.'
 }
 $editorState.HistoryDays = [int]$historyDays.Value
 $editorState.Saved = Get-FormValues | ConvertTo-Json -Depth 5 -Compress
-# A running worker rereads its batch file. Leave both the file and its path intact.
-$startupOptions = @{ Folder = $null; KeyPath = $null; SignOut = $null }
-if (!$SkipStartupCheck) {
-    $startupOptions.Folder = [Environment]::GetFolderPath('Startup', 'DoNotVerify')
-    $startupOptions.KeyPath = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
-    $startupOptions.SignOut = { [WatchdogAppearance.WindowsSession]::RequestSignOut() }
-}
-
-# Explorer records a DWORD state followed by a UTC FILETIME, keyed by filename.
-# An existing Startup item with no explicit Windows preference is enabled.
-function Test-StartupApproval($key, [string]$name) {
-    if (!$key) { return $true }
-    $value = $key.GetValue($name, $null, 'DoNotExpandEnvironmentNames')
-    if ($null -eq $value) { return $true }
-    if ($value.Length -ne 12 -or $key.GetValueKind($name) -ne 'Binary') { throw 'Unknown startup state.' }
-    $state = [BitConverter]::ToUInt32($value, 0)
-    if ($state -notin 2,3,6) { throw 'Unknown startup state.' }
-    return $state -ne 3
-}
-
-function Get-WatchdogStartupState {
-    if (!$startupOptions.Folder -or !$startupOptions.KeyPath) { throw 'Startup is unavailable.' }
-    $active = @()
-    $copies = @()
-    $warning = ''
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($startupOptions.KeyPath)
-    try {
-        foreach ($name in "$productName.bat", 'watchdog.bat') {
-            $path = [IO.Path]::Combine($startupOptions.Folder, $name)
-            try { $attributes = [IO.File]::GetAttributes($path) }
-            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
-            if (($attributes -band [IO.FileAttributes]'Directory, ReparsePoint') -or
-                [IO.FileInfo]::new($path).Length -gt 1MB) { throw 'Unexpected Startup item.' }
-            $launcher = [IO.File]::ReadAllText($path)
-            # Recognize both generations without executing or rewriting the candidate.
-            foreach ($token in ':embedded_supervisor', 'Local\NetworkWatchdog.Supervisor', ':monitor_loop',
-                'WATCHDOG_LAUNCHER', 'WATCHDOG_RUNTIME', 'WATCHDOG_WORKER_DIR', '# BEGIN WATCHDOG CONFIGURATION') {
-                if (!$launcher.Contains($token)) { throw 'Unrecognized Startup launcher.' }
-            }
-
-            $copies += $name
-            if (!(Test-StartupApproval $key $name)) { continue }
-            $active += $name
-            if ($name -eq 'watchdog.bat') {
-                $warning = 'Windows Startup still has an older launcher. See the upgrade steps in README.md.'
-            } elseif ($launcher -cne $source) {
-                $warning = 'Windows Startup has a different copy. It may ignore these settings.'
-            }
-        }
-    } finally { if ($key) { $key.Dispose() } }
-    return @{
-        Copies = $copies
-        Active = $active
-        OptOut = Test-WatchdogStartupOptOut
-        Warning = $warning
+function Show-StartupFailure($failure) {
+    $message = $failure.Exception.Message
+    if ($message -notmatch '^(Settings changed or could not be read\.|An older monitor still needs|The launcher changed\.|Startup changed during the operation)') {
+        $message = 'Could not update Startup. Your edits are still here. Check the Startup folder for unrecognized or locked files, Windows Startup apps, and local folder permissions.'
     }
-}
-
-function Disable-WatchdogStartup($before) {
-    if (!$before.OptOut) {
-        [void][IO.Directory]::CreateDirectory($watchdogDirectory)
-        [IO.File]::Open($startupDisabledPath, 'CreateNew', 'Write').Dispose()
-    }
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($startupOptions.KeyPath)
-    try {
-        $disabled = [BitConverter]::GetBytes([int]3) + [BitConverter]::GetBytes([DateTime]::UtcNow.ToFileTimeUtc())
-        foreach ($name in $before.Active) { $key.SetValue($name, [byte[]]$disabled, 'Binary') }
-    } finally { $key.Dispose() }
-}
-
-function Enable-WatchdogStartup($before) {
-    # Reuse a single recognized launcher, preferring the current name. A running
-    # worker depends on its existing path, even if it belongs to an older version.
-    $name = if ($before.Copies.Count) { $before.Copies[0] } else { "$productName.bat" }
-    $path = [IO.Path]::Combine($startupOptions.Folder, $name)
-    $temporary = $null
-    $cleared = $false
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($startupOptions.KeyPath, $true)
-    try {
-        # A removed copy can leave a disabled or malformed approval record behind.
-        $approved = Test-StartupApproval $key $name
-        if (!$before.Copies.Count) {
-            [void][IO.Directory]::CreateDirectory($startupOptions.Folder)
-            $temporary = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-            [IO.File]::Copy($watchdogPath, $temporary)
-            if ([IO.File]::ReadAllText($temporary) -cne $source) { throw 'Launcher changed. Reopen Settings.' }
-        }
-        if ($before.OptOut) {
-            $marker = [IO.FileInfo]::new($startupDisabledPath)
-            if ($marker.Length -ne 0 -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw 'Unexpected startup preference.'
-            }
-            [IO.File]::Delete($startupDisabledPath)
-            $cleared = $true
-        }
-        # File.Move refuses to replace a file added by someone else.
-        if ($temporary) { [IO.File]::Move($temporary, $path) }
-        if (!$approved) {
-            $enabled = [byte[]]::new(12)
-            $enabled[0] = 2
-            $key.SetValue($name, $enabled, 'Binary')
-        }
-    } catch {
-        if ($cleared -and !(Test-WatchdogStartupOptOut)) {
-            [IO.File]::Open($startupDisabledPath, 'CreateNew', 'Write').Dispose()
-        }
-        throw
-    } finally {
-        if ($key) { $key.Dispose() }
-        if ($temporary) { [IO.File]::Delete($temporary) }
-    }
-}
-
-function Update-StartupButton {
-    try {
-        $state = Get-WatchdogStartupState
-        if ($state.Active.Count) {
-            $startupButton.Tag = 'Disable'
-            $caption = 'Disable at startup'
-            $hint = 'Automatic startup is on. Disabling it leaves the current monitor running.'
-            $startupStatus.Text = if ($state.Warning) { $state.Warning } else { $hint }
-        } else {
-            $startupButton.Tag = 'Enable'
-            $caption = 'Enable at startup'
-            $hint = 'Enable Watchdog for future sign-ins without starting it now.'
-            $startupStatus.Text = if ($state.OptOut) {
-                'Automatic startup is off. Any running monitor continues until you sign out.'
-            } elseif ($state.Copies.Count) { 'Windows has disabled automatic startup. Enabling it takes effect at sign-in.' }
-            else { 'No Startup copy is installed. Enable automatic startup here or start the monitor manually.' }
-        }
-    } catch {
-        $startupButton.Tag = 'Check'
-        $caption = 'Check startup'
-        $hint = $startupStatus.Text = 'Could not verify automatic startup. Check your Startup folder and try again.'
-    }
-    $startupButton.Text = $startupButton.AccessibleName = $caption
-    $startupButton.AccessibleDescription = $hint
-}
-
-if (!$SkipStartupCheck) {
-    Update-StartupButton
-    $form.Add_Activated({ if ($startupButton.Enabled) { Update-StartupButton } })
+    Show-SettingsError $message
 }
 
 $startupButton.Add_Click({
-    $startupButton.Enabled = $false
+    $startupOptions.Busy = $true
+    $apply.Enabled = $startupButton.Enabled = $false
     try {
-        $action = $startupButton.Tag
-        if ($action -notin 'Enable','Disable') { return }
-        $gate = Enter-WatchdogGate 'Startup' 1500
-        try {
-            $before = Get-WatchdogStartupState
-            # If Windows changed while the editor was open, refresh without reversing the user's intent.
-            if ($action -eq 'Enable') {
-                if ($before.Active.Count) { return }
-                Enable-WatchdogStartup $before
-            } else {
-                if (!$before.Active.Count) { return }
-                Disable-WatchdogStartup $before
-            }
-            $after = Get-WatchdogStartupState
-            if ($action -eq 'Enable') {
-                if (!$after.Active.Count -or $after.OptOut) { throw 'Could not verify Startup.' }
-                return
-            }
-            if ($after.Active.Count -or !$after.OptOut) { throw 'Could not verify Startup.' }
-        } finally { $gate.ReleaseMutex(); $gate.Dispose() }
-        Update-StartupButton
-        $message = "Watchdog will no longer start automatically when you sign in to Windows.`r`n`r`n" +
-            "If Watchdog is running, it will keep monitoring until you sign out.`r`n`r`n" +
-            'Signing out closes your apps. Save your work before choosing Sign out now.'
-        if (!(Show-SettingsNotice 'Startup disabled' $message 'Sign out now' 'Sign out later')) { return }
-        if ((Get-FormValues | ConvertTo-Json -Depth 5 -Compress) -cne $editorState.Saved) {
-            Show-SettingsError 'Startup is disabled. Save your changes in Settings before signing out of Windows.'
-            return
-        }
-        $latest = Get-WatchdogStartupState
-        if ($latest.Active.Count -or !$latest.OptOut) { throw 'Startup changed.' }
-        try {
-            if (!(& $startupOptions.SignOut)) { throw 'Sign-out failed.' }
-        } catch {
-            Show-SettingsError 'Startup is disabled, but Windows could not sign you out. Save your work and sign out from the Start menu.'
-        }
+        Invoke-WatchdogStartupChange -Disable
+        $status.Text = 'Startup is off. Any running monitor and your edits are unchanged.'
     } catch {
-        Show-SettingsError 'Could not verify the startup change. Check Windows Startup apps, your Startup folder and its permissions, then try again. Your session is unchanged.'
+        Show-StartupFailure $_
     } finally {
+        $startupOptions.Busy = $false
+        $apply.Enabled = $true
         Update-StartupButton
-        $startupButton.Enabled = $true
+        Show-StartupCleanupWarning
     }
 })
+Update-StartupButton
+$form.Add_Activated({ Update-StartupButton })
 
 # Poll on the UI thread, including during modal dialogs, so changes also reach
 # controls on inactive tabs without disturbing the editor's current values.
@@ -920,6 +767,10 @@ $appearanceTimer.Add_Tick({
         [Windows.Forms.Application]::OpenForms[([Windows.Forms.Application]::OpenForms.Count - 1)].Activate()
     }
     Update-WindowsAppearance
+    if (++$startupOptions.Ticks -ge 4) {
+        $startupOptions.Ticks = 0
+        Update-StartupButton
+    }
 })
 Initialize-DialogAppearance $form
 $form.Add_Load({

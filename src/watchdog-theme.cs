@@ -12,16 +12,6 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace WatchdogAppearance {
-    public static class WindowsSession {
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool ExitWindowsEx(uint flags, uint reason);
-
-        public static bool RequestSignOut() {
-            // EWX_LOGOFF for the calling session only. Never force applications closed.
-            return ExitWindowsEx(0, 0);
-        }
-    }
-
     public sealed class EventHistory {
         private readonly Queue<string> recent = new Queue<string>(250);
         public string[] Entries { get { return recent.ToArray(); } }

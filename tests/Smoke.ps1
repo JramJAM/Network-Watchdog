@@ -8,16 +8,14 @@ $batch = [IO.File]::ReadAllText((Join-Path $root 'JAM Network Watchdog.bat'))
 $launcher = [IO.File]::ReadAllText((Join-Path $root 'JAM Network Watchdog Settings.bat'))
 if ($batch -cnotmatch '(?m)^title JAM Network Watchdog\r?$' -or
     $launcher -cnotmatch '(?m)^title JAM Network Watchdog Settings\r?$') { throw 'Unexpected launcher title.' }
-if (!$batch.Contains("[IO.Path]::Combine(`$startup, 'JAM Network Watchdog.bat')") -or
-    !$batch.Contains("[IO.Path]::Combine(`$startup, 'watchdog.bat')") -or
-    !$batch.Contains('if (-not [IO.File]::Exists($startupCopy) -and -not [IO.File]::Exists($legacyCopy))')) {
-    throw 'Startup must recognize both launcher names before creating a copy.'
+if ($batch -match 'Install-WatchdogStartupCopy|GetFolderPath\([^)]*Startup|\\Start Menu\\Programs\\Startup') {
+    throw 'Only Settings may manage Startup. Manual monitoring must never install itself.'
 }
 if (!$launcher.Contains('%~dp0src\watchdog-settings.ps1') -or !$launcher.Contains('%~dp0watchdog-settings.ps1') -or
     !$launcher.Contains('if /i "%~nx0"=="settings.bat" set "WATCHDOG_EDITOR=%~dp0app\watchdog-settings.ps1"')) {
     throw 'Settings launcher target changed.'
 }
-foreach ($file in 'watchdog-settings.ps1', 'watchdog-recovery.ps1', 'watchdog-theme.ps1', 'watchdog-palettes.ps1', 'watchdog-theme-library.ps1') {
+foreach ($file in 'watchdog-settings.ps1', 'watchdog-startup.ps1', 'watchdog-recovery.ps1', 'watchdog-theme.ps1', 'watchdog-palettes.ps1', 'watchdog-theme-library.ps1') {
     [void][scriptblock]::Create([IO.File]::ReadAllText((Join-Path $src $file)))
 }
 $marker = [regex]::Match($batch, '(?m)^:embedded_supervisor\r?\n')

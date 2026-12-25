@@ -19,7 +19,7 @@ try {
     if ($watchdogDirectory -ne (Join-Path $sandbox 'NetworkWatchdog')) { throw 'Unsafe test path.' }
     [void][IO.Directory]::CreateDirectory($watchdogDirectory)
     foreach ($functionName in 'Write-WatchdogEvent','Get-WatchdogCheck','Initialize-WatchdogWorker',
-        'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse','Invoke-WatchdogRecovery','Install-WatchdogStartupCopy','Test-WatchdogRetry',
+        'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse','Invoke-WatchdogRecovery','Test-WatchdogRetry',
         'Assert-WatchdogState','Wait-WatchdogDelay','Assert-WatchdogWorker','Exit-WatchdogGate',
         'Initialize-WatchdogShutdown','Start-WatchdogShutdown','Stop-WatchdogShutdown','Complete-WatchdogShutdown') {
         $definition = $code.Ast.Find({
@@ -52,26 +52,10 @@ try {
     $simulateWindows = $false
     $checkOnly = $false
     $responseMarker = Join-Path $watchdogDirectory 'response.pending'
-    $startup = Join-Path $sandbox 'simulated'
-    [void][IO.Directory]::CreateDirectory($startup)
-    $legacy = Join-Path $startup 'watchdog.bat'
-    $current = Join-Path $startup 'JAM Network Watchdog.bat'
-    [IO.File]::WriteAllText($legacy, 'older copy')
-    Install-WatchdogStartupCopy $startup
-    if ([IO.File]::Exists($current) -or [IO.File]::ReadAllText($legacy) -ne 'older copy') { throw 'Overwrote legacy file.' }
-    [IO.File]::Delete($legacy)
-    Install-WatchdogStartupCopy $startup
-    if ([IO.File]::ReadAllText($current) -cne $batch) { throw 'Incomplete launcher copy.' }
-    [IO.File]::WriteAllText($current, 'user copy')
-    Install-WatchdogStartupCopy $startup
-    if ([IO.File]::ReadAllText($current) -ne 'user copy') { throw 'Replaced existing file.' }
-
-    [IO.File]::Delete($current)
-    if ($startupDisabledPath -ne (Join-Path $watchdogDirectory 'startup-disabled.flag')) { throw 'Unsafe opt-out path.' }
+    if ($startupDisabledPath -ne (Join-Path $watchdogDirectory 'startup-disabled.flag') -or
+        (Test-WatchdogStartupOptOut)) { throw 'Unexpected opt-out.' }
     [IO.File]::WriteAllText($startupDisabledPath, '')
-    Install-WatchdogStartupCopy $startup
-    Install-WatchdogStartupCopy $startup
-    if ([IO.File]::Exists($current)) { throw 'Manual launch restored disabled Startup.' }
+    if (!(Test-WatchdogStartupOptOut)) { throw 'Could not detect prior opt-out.' }
 
     $settings = Read-WatchdogSettings
     $settings.STARTUP_GRACE_SECONDS = 0
@@ -170,6 +154,7 @@ try {
         if ((Get-Item -LiteralPath ($eventPath + '.1')).Length -ne 1MB -or
             (Get-Item -LiteralPath $eventPath).Length -gt 128) { throw 'Log rotation failed.' }
     }
+    if (!(Test-WatchdogStartupOptOut)) { throw 'Manual monitoring cleared the Startup opt-out.' }
 } finally {
     $env:LOCALAPPDATA = $original
     if (Test-Path -LiteralPath $sandbox) {
@@ -180,4 +165,4 @@ try {
         if (Test-Path -LiteralPath $sandbox) { throw 'Monitor test directory remains.' }
     }
 }
-'PASS: simulated Startup, rules, recovery, interruption, timeout, cancellation, log privacy, rotation and damaged profiles.'
+'PASS: Startup opt-out, rules, recovery, interruption, timeout, cancellation, log privacy, rotation and damaged profiles.'

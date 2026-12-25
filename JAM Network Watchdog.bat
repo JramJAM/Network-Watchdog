@@ -14,7 +14,7 @@ if not "%~1"=="" if not defined WATCHDOG_CHECK_ONLY (
     exit /b 2
 )
 REM Load this exact launcher in memory. Only the mutex owner prepares a worker.
-set "WATCHDOG_BOOT=$ErrorActionPreference='Stop'; $source=[IO.File]::ReadAllText($env:WATCHDOG_LAUNCHER); $marker=[regex]::Match($source,'(?m)^:embedded_supervisor\r?\n'); if (!$marker.Success) { throw 'Missing supervisor.' }; $body=$source.Substring($marker.Index+$marker.Length); & ([scriptblock]::Create($body)) -WatchdogPath $env:WATCHDOG_LAUNCHER -RuntimeCode $body"
+set "WATCHDOG_BOOT=$ErrorActionPreference='Stop'; $source=[IO.File]::ReadAllText($env:WATCHDOG_LAUNCHER); $marker=[regex]::Match($source,'(?m)^:embedded_supervisor\r?\n'); if (!$marker.Success) { throw 'Missing supervisor.' }; $body=$source.Substring($marker.Index+$marker.Length); & ([scriptblock]::Create($body)) -WorkerCode $source.Substring(0,$marker.Index) -RuntimeCode $body"
 if defined WATCHDOG_CHECK_ONLY (
     "%WATCHDOG_POWERSHELL%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "%WATCHDOG_BOOT%"
     if errorlevel 1 exit /b 1
@@ -50,7 +50,7 @@ goto monitor_loop
 :embedded_supervisor
 [CmdletBinding()]
 param(
-    [string]$WatchdogPath,
+    [string]$WorkerCode,
     [string]$RuntimeCode,
     [ValidateSet('supervised', 'interrupted')]
     [string]$WorkerMode,
@@ -278,7 +278,7 @@ function Enter-WatchdogGate([string]$name, [int]$timeout) {
         return $gate
     } catch { $gate.Dispose(); throw }
 }
-# File.Exists also returns false on access errors. Only a missing marker permits installation.
+# File.Exists also returns false on access errors. Only a missing marker means no prior opt-out.
 function Test-WatchdogStartupOptOut {
     try {
         [void][IO.File]::GetAttributes($startupDisabledPath)
@@ -531,24 +531,39 @@ function Complete-WatchdogShutdown {
 }
 
 # BEGIN WATCHDOG MONITOR
-function Initialize-WatchdogWorker([string]$Mode) {
-    try {
-        if ($checkOnly) {
+function Initialize-WatchdogWorker([string]$Mode, [hashtable]$State) {
+    # The supervisor captures one validated snapshot before any worker starts.
+    # Even an interrupted console or a retry must not pick up a later Apply.
+    if (!$State) {
+        try {
+            if ($checkOnly) {
+                $settings = ConvertTo-WatchdogSettings $watchdogDefaults
+                $settings.STARTUP_GRACE_SECONDS = 0
+            } else { $settings = Read-WatchdogSettings }
+            if ($script:missingAppGroups) {
+                Write-WatchdogEvent 'Older app groups unavailable. Running in dry run. Choose apps again in Settings.'
+            }
+        } catch {
             $settings = ConvertTo-WatchdogSettings $watchdogDefaults
-            $settings.STARTUP_GRACE_SECONDS = 0
-        } else { $settings = Read-WatchdogSettings }
-        if ($script:missingAppGroups) {
-            Write-WatchdogEvent 'Older app groups unavailable. Running in dry run. Choose apps again in Settings.'
+            $settings.DRY_RUN = $true
+            Write-WatchdogEvent 'Could not load settings. Using dry-run defaults. Open Settings to repair the saved file.'
         }
-    } catch {
-        $settings = ConvertTo-WatchdogSettings $watchdogDefaults
-        $settings.DRY_RUN = $true
-        Write-WatchdogEvent 'Could not load settings. Using dry-run defaults. Open Settings to repair the saved file.'
+        $failures = @{}
+        foreach ($name in ($settings.TARGETS -split ' ')) { $failures[$name] = 0 }
+        $State = @{
+            Settings = $settings
+            Failures = $failures
+            Responding = $false
+            RecoveryPending = $false
+            Countdown = $false
+            Deadline = $null
+            ShutdownExpired = $false
+        }
     }
+    if ($Mode -eq 'snapshot') { return $State }
 
+    $settings = $State.Settings
     $names = @($settings.TARGETS -split ' ')
-    $failures = @{}
-    foreach ($name in $names) { $failures[$name] = 0 }
     $activity = if ($settings.DRY_RUN) { 'dry run' } else { 'live' }
     Write-WatchdogEvent ('Monitoring started ({0}, {1} rule, {2} consecutive misses). Host count: {3}.' -f
         $activity, $settings.FAILURE_RULE, $settings.MAX_FAILS, $names.Count) ($names -join ', ')
@@ -562,15 +577,7 @@ function Initialize-WatchdogWorker([string]$Mode) {
         Wait-WatchdogDelay $settings.STARTUP_GRACE_SECONDS
     }
 
-    return @{
-        Settings = $settings
-        Failures = $failures
-        Responding = $false
-        RecoveryPending = $false
-        Countdown = $false
-        Deadline = $null
-        ShutdownExpired = $false
-    }
+    return $State
 }
 
 function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
@@ -712,21 +719,19 @@ if ($WorkerMode) {
     $workerProcess = [Diagnostics.Process]::GetProcessById($workerId)
     try {
         if ($workerProcess.HasExited) { exit 1 }
-        if ($InitializeWorker) {
-            $state = Initialize-WatchdogWorker $WorkerMode
-            $exitCode = 0
-        } else {
-            $state = Import-Clixml -LiteralPath $statePath
-            Assert-WatchdogState $state
-            if ($checkOnly -and (!$state.Settings.DRY_RUN -or $state.Settings.TARGETS -ne '127.0.0.1')) {
-                throw 'Unexpected settings during the isolated check.'
-            }
-            $exitCode = 100 + (Invoke-WatchdogCheckStep $state $WorkerMode)
+        $state = Import-Clixml -LiteralPath $statePath
+        Assert-WatchdogState $state
+        if ($checkOnly -and (!$state.Settings.DRY_RUN -or $state.Settings.TARGETS -ne '127.0.0.1')) {
+            throw 'Unexpected settings during the isolated check.'
         }
+        if ($InitializeWorker) {
+            $null = Initialize-WatchdogWorker $WorkerMode $state
+            exit 0
+        }
+        $exitCode = 100 + (Invoke-WatchdogCheckStep $state $WorkerMode)
         if ($workerProcess.HasExited) { exit 1 }
         $state | Export-Clixml -LiteralPath ($statePath + '.tmp') -Depth 5
-        if ($InitializeWorker) { [IO.File]::Move(($statePath + '.tmp'), $statePath) }
-        else { [IO.File]::Replace(($statePath + '.tmp'), $statePath, [NullString]::Value) }
+        [IO.File]::Replace(($statePath + '.tmp'), $statePath, [NullString]::Value)
         if (!$state.Responding) { [IO.File]::Delete($responseMarker) }
         exit $exitCode
     } finally {
@@ -734,40 +739,25 @@ if ($WorkerMode) {
     }
 }
 
-function Install-WatchdogStartupCopy([string]$startup) {
-    if (!$startup) { throw 'The Startup folder could not be located.' }
-    $gate = Enter-WatchdogGate 'Startup' 1500
-    try {
-        if (Test-WatchdogStartupOptOut) { return }
-        $startupCopy = [IO.Path]::Combine($startup, 'JAM Network Watchdog.bat')
-        $legacyCopy = [IO.Path]::Combine($startup, 'watchdog.bat')
-        if (-not [IO.File]::Exists($startupCopy) -and -not [IO.File]::Exists($legacyCopy)) {
-            $temporary = $startupCopy + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-            try {
-                [IO.File]::Copy($WatchdogPath, $temporary)
-                [IO.File]::Move($temporary, $startupCopy)
-            } catch [IO.IOException] {
-                if (![IO.File]::Exists($startupCopy)) { throw }
-            } finally { [IO.File]::Delete($temporary) }
-        }
-    } finally { $gate.ReleaseMutex(); $gate.Dispose() }
-}
-
-if (!$WatchdogPath -or !$RuntimeCode) { throw 'The JAM Network Watchdog launcher is required.' }
+if (!$WorkerCode -or !$RuntimeCode) { throw 'The JAM Network Watchdog launcher is required.' }
 
 $ownsMutex = $false
 $mutexName = 'Local\NetworkWatchdog.Supervisor'
 if ($checkOnly) { $mutexName += '.Check.' + $PID }
 $mutex = [Threading.Mutex]::new($true, $mutexName, [ref]$ownsMutex)
+$detached = $null
 
 try {
     if (-not $ownsMutex) {
         return
     }
     if (!$checkOnly) {
-        try { Install-WatchdogStartupCopy ([Environment]::GetFolderPath('Startup', 'Create')) }
-        catch { Write-WatchdogEvent 'Could not add the monitor to Windows Startup. Check Startup folder permissions.' }
-    }
+        # Settings can now safely replace or remove the original launcher.
+        $detached = [Threading.EventWaitHandle]::new($true, [Threading.EventResetMode]::ManualReset, 'Local\NetworkWatchdog.DetachedWorker')
+        $gate = Enter-WatchdogGate 'Startup' 15000
+        try { $initialState = Initialize-WatchdogWorker snapshot }
+        finally { Exit-WatchdogGate $gate }
+    } else { $initialState = Initialize-WatchdogWorker snapshot }
 
     Add-Type -Namespace NetworkWatchdog -Name Session -MemberDefinition @"
         [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -778,27 +768,30 @@ try {
     $sessionEndingMetric = 0x2000
     $mode = 'supervised'
     $cmdPath = Join-Path $env:SystemRoot 'System32\cmd.exe'
-    $env:WATCHDOG_LAUNCHER = $WatchdogPath
     $env:WATCHDOG_SUPERVISOR_PID = [string]$PID
     $env:WATCHDOG_RETRY = $null
     $failures = 0
     $style = if ($checkOnly) { 'Hidden' } else { 'Minimized' }
 
     while ([NetworkWatchdog.Session]::GetSystemMetrics($sessionEndingMetric) -eq 0) {
-        if (-not (Test-Path -LiteralPath $WatchdogPath -PathType Leaf)) {
-            throw "Missing JAM Network Watchdog batch file: $WatchdogPath"
-        }
-
         $workerDirectory = Join-Path $watchdogDirectory ('monitor-session-' + [guid]::NewGuid().ToString('N'))
         [void][IO.Directory]::CreateDirectory($workerDirectory)
         $pidPath = Join-Path $workerDirectory 'worker.pid'
         $temporaryPidPath = $pidPath + '.tmp'
         $responseMarker = Join-Path $workerDirectory 'response.pending'
         $env:WATCHDOG_WORKER_DIR = $workerDirectory
+        $env:WATCHDOG_LAUNCHER = Join-Path $workerDirectory 'worker.cmd'
         $env:WATCHDOG_RUNTIME = Join-Path $workerDirectory 'watchdog-cmd-runtime.ps1'
+        $cmdLock = $runtimeLock = $null
         $worker = $null
         try {
+            # CMD reopens its script between commands. Keep both scripts private
+            # and read-only for this worker, independent of the Startup folder.
+            [IO.File]::WriteAllText($env:WATCHDOG_LAUNCHER, $WorkerCode)
+            $cmdLock = [IO.File]::OpenRead($env:WATCHDOG_LAUNCHER)
             [IO.File]::WriteAllText($env:WATCHDOG_RUNTIME, $RuntimeCode)
+            $runtimeLock = [IO.File]::OpenRead($env:WATCHDOG_RUNTIME)
+            $initialState | Export-Clixml -LiteralPath (Join-Path $workerDirectory 'state.xml') -Depth 5
             # Use a separate console. Expand the batch path once, including any literal percent signs in it.
             $arguments = '/d /v:off /c ""%WATCHDOG_LAUNCHER%" {0}"' -f $mode
             $worker = Start-Process -FilePath $cmdPath -ArgumentList $arguments -WindowStyle $style -PassThru
@@ -819,9 +812,12 @@ try {
             $retry = Test-WatchdogRetry $workerExit $responseMarker
         } finally {
             if ($worker) { $worker.Dispose() }
+            if ($cmdLock) { $cmdLock.Dispose() }
+            if ($runtimeLock) { $runtimeLock.Dispose() }
             try {
                 [IO.File]::Delete($temporaryPidPath)
                 [IO.File]::Delete($pidPath)
+                [IO.File]::Delete($env:WATCHDOG_LAUNCHER)
                 [IO.File]::Delete($env:WATCHDOG_RUNTIME)
                 [IO.File]::Delete($responseMarker)
                 [IO.File]::Delete((Join-Path $workerDirectory 'state.xml.tmp'))
@@ -858,6 +854,7 @@ try {
         [void][Windows.Forms.MessageBox]::Show($message, 'JAM Network Watchdog', 'OK', 'Error')
     } catch { Write-Warning $message }
 } finally {
+    if ($detached) { $detached.Dispose() }
     if ($ownsMutex) {
         $mutex.ReleaseMutex()
     }

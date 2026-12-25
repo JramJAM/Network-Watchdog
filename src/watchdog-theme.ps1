@@ -114,7 +114,7 @@ function Set-ControlAppearance($control, $theme) {
             $control.HoverInk = [Drawing.Color]::Empty
             $control.PressedInk = [Drawing.Color]::Empty
             $control.FocusInk = $theme.Text
-            $primary = $control -eq $save -or $control.Name -eq 'DoneTheme' -or
+            $primary = $control.Name -eq 'Emphasis' -or $control.Name -eq 'DoneTheme' -or
                 ($control.Name -eq 'SaveThemes' -and $control.Enabled)
             if (!$primary) {
                 $control.FlatAppearance.BorderColor = $theme.AccentInk

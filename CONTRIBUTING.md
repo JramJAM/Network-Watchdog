@@ -7,7 +7,7 @@ Windows. Run the commands below from the checkout root. Windows Forms and
 the .NET Framework compiler are built in. There are no packages to install.
 
 **Keep the monitor closed during development.** Running the monitor normally
-can change Windows Startup and trigger real actions. Older copies can ignore
+can trigger real actions. Older copies can also change Startup and ignore
 `--check`. Use the matching test scripts, even when checking a portable build.
 
 1. Find the Settings editor and its theme in `src/`. The root
@@ -27,6 +27,30 @@ The application targets Windows only. The repository also has a privacy
 guard for contributors who use Git on Linux. For changes to that guard,
 run `python3 -I -B tests/test_linux_privacy.py -v`
 with Git and Python 3 on Linux or WSL.
+
+## Apply and Windows Startup
+
+**Apply** saves the validated profile and installs the current launcher for
+the next sign-in, even without edits. The only Startup file it installs is
+the self-contained batch file. The monitor reads settings from the current
+user's private profile. Neither manual starts nor worker retries install it.
+**Disable at startup** removes recognized copies without saving edits,
+changing the current monitor, or signing out. A checked action in Settings
+takes effect the next time the monitor starts.
+
+Keep the installation and removal logic in `src/watchdog-startup.ps1`.
+Check both filenames, protect unknown files, and keep the Startup gate
+until the profile write has succeeded or the previous state is restored.
+The private profile records the SHA-256 fingerprint of the launcher Apply
+installed. This lets the next build identify that exact copy. Earlier
+launchers are recognized by their reviewed fingerprints. If recognition
+fails, leave the file in place.
+
+Each supervisor keeps its original settings and code. Run workers from
+the private session directory because CMD reads its script again on each
+round. Older supervisors lack this protection. Leave their launcher in
+place until they have stopped. Use the isolated Startup and WorkerLifetime
+checks for this workflow. Never click Apply in a real profile during a test.
 
 ## Recovery response
 

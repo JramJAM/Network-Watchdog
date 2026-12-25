@@ -90,7 +90,7 @@ function Assert-PortableRoot([string]$folder) {
 
 function Assert-PackageContents($Archive, $Destination) {
     $expected = @("$product.bat", 'settings.bat', 'app/LICENSE', 'app/README.md',
-        'app/watchdog-settings.ps1', 'app/watchdog-recovery.ps1', 'app/watchdog-theme.cs', 'app/watchdog-theme.ps1',
+        'app/watchdog-settings.ps1', 'app/watchdog-recovery.ps1', 'app/watchdog-startup.ps1', 'app/watchdog-theme.cs', 'app/watchdog-theme.ps1',
         'app/watchdog-palettes.ps1', 'app/watchdog-theme-library.ps1')
     [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)
     $folder = Join-Path $Destination $product

@@ -12,14 +12,14 @@ public static class WatchdogAccessible {
     [DllImport("oleacc.dll")]
     private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid,
         [MarshalAs(UnmanagedType.Interface)] out IAccessible client);
-    public static void InvokeSave(IntPtr hwnd) {
+    public static void CheckApply(IntPtr hwnd, bool invoke) {
         Guid iid = typeof(IAccessible).GUID;
         IAccessible client;
         Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(hwnd, 0xfffffffc, ref iid, out client));
         try {
-            if (client.get_accName(0) != "Save" || (int)client.get_accRole(0) != 43)
-                throw new InvalidOperationException("Missing accessible Save button.");
-            client.accDoDefaultAction(0);
+            if (client.get_accName(0) != "Apply" || (int)client.get_accRole(0) != 43)
+                throw new InvalidOperationException("Missing accessible Apply button.");
+            if (invoke) client.accDoDefaultAction(0);
         } finally { Marshal.ReleaseComObject(client); }
     }
 }
@@ -35,12 +35,16 @@ $text = [IO.File]::ReadAllText($monitor)
 if (!$text.Contains('if /i "%~1"=="--check" set "WATCHDOG_CHECK_ONLY=1"') -or
     !$text.Contains('if (!$checkOnly)') -or
     $text -cne [IO.File]::ReadAllText((Join-Path $root "$product.bat")) -or
+    [IO.File]::ReadAllText($editor) -cne [IO.File]::ReadAllText((Join-Path $root 'src\watchdog-settings.ps1')) -or
+    [IO.File]::ReadAllText((Join-Path $scripts 'watchdog-startup.ps1')) -cne
+        [IO.File]::ReadAllText((Join-Path $root 'src\watchdog-startup.ps1')) -or
     [IO.File]::ReadAllText($launcher) -cne [IO.File]::ReadAllText((Join-Path $root "$product Settings.bat"))) {
     throw 'Use this reviewed checkout or its matching package only. Older launchers start real monitoring.'
 }
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $name = 'JAM-Watchdog-launch-' + [guid]::NewGuid().ToString('N')
 $sandbox = Join-Path $temp $name
+$startupCopy = Join-Path $sandbox "Startup\$product.bat"
 $original = $env:LOCALAPPDATA
 $envBefore = $env:WATCHDOG_TEST_LAUNCHER
 
@@ -70,15 +74,43 @@ function Wait-TestEditor($process) {
     }
     throw 'The Settings window did not open.'
 }
-function Invoke-TestSave($window) {
-    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Save')
-    $saveControl = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+function Get-TestApply($window, $process) {
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Apply')
+    $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    if (!$button -or !$button.Current.IsEnabled -or $button.Current.ProcessId -ne $process.Id) {
+        throw 'The test editor has no accessible Apply button.'
+    }
+    if ($button.Current.ControlType -ne [Windows.Automation.ControlType]::Button) {
+        [WatchdogAccessible]::CheckApply([IntPtr]::new($button.Current.NativeWindowHandle), $false)
+    }
+    return $button
+}
+# A real Settings batch launch can see the real Startup folder. Never invoke Apply on that window.
+$isolatedArguments = '-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "' + $editor + '" -SkipStartupCheck'
+function Open-IsolatedEditor {
+    if ($env:LOCALAPPDATA -cne $sandbox) { throw 'Expected a disposable editor profile.' }
+    # Suppress only the console. SW_HIDE can hide the WinForms window too.
+    $info = [Diagnostics.ProcessStartInfo]@{
+        FileName = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        Arguments = $isolatedArguments
+        UseShellExecute = $false
+        CreateNoWindow = $true
+    }
+    [Diagnostics.Process]::Start($info)
+}
+function Invoke-IsolatedApply($window, $process) {
+    $button = Get-TestApply $window $process
+    $child = Get-CimInstance Win32_Process -Filter "Name='powershell.exe' AND ProcessId=$($process.Id) AND ParentProcessId=$PID"
+    if (!$child -or !$child.CommandLine.TrimEnd().EndsWith($isolatedArguments, [StringComparison]::OrdinalIgnoreCase) -or
+        $process.HasExited -or $env:LOCALAPPDATA -cne $sandbox) { throw 'Refusing to invoke Apply outside the isolated editor.' }
     # Some Framework clients expose only a native handle for WinForms.
     # Verify and invoke the accessible push button through MSAA there.
     $invoke = $null
-    if ($saveControl.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+    if ($button.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
         $invoke.Invoke()
-    } else { [WatchdogAccessible]::InvokeSave([IntPtr]::new($saveControl.Current.NativeWindowHandle)) }
+    } else { [WatchdogAccessible]::CheckApply([IntPtr]::new($button.Current.NativeWindowHandle), $true) }
+    for ($i=0; $i -lt 50 -and ![IO.File]::Exists($startupCopy); $i++) { Start-Sleep -Milliseconds 100 }
+    if ([IO.File]::ReadAllText($startupCopy) -cne $text) { throw 'Apply did not install the current isolated launcher.' }
 }
 function Close-TestEditor($process) {
     if (!$process) { return }
@@ -100,6 +132,7 @@ try {
     $first = Open-TestEditor
     try {
         $window = Wait-TestEditor $first
+        [void](Get-TestApply $window $first)
         $events = Join-Path $sandbox 'NetworkWatchdog\watchdog-events.log'
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $events))
         $expired = '2000-01-01 00:00:00 +00:00  Old sample'
@@ -110,7 +143,15 @@ try {
                 throw "The duplicate editor did not hand off. Exit code $($second.ExitCode), first closed $($first.HasExited)."
             }
         } finally { Close-TestEditor $second }
-        Invoke-TestSave $window
+        if ([IO.File]::ReadAllText($events) -cne $expired -or [IO.File]::Exists($fixture)) {
+            throw 'Duplicate launch repeated cleanup or wrote settings.'
+        }
+    } finally { Close-TestEditor $first }
+    $isolated = Open-IsolatedEditor
+    try {
+        $window = Wait-TestEditor $isolated
+        [IO.File]::WriteAllText($events, $expired)
+        Invoke-IsolatedApply $window $isolated
         for ($i=0; $i -lt 50 -and ![IO.File]::Exists($fixture); $i++) { Start-Sleep -Milliseconds 100 }
         $stored = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($fixture))
         if ($stored.HISTORY_DAYS -ne 7 -or !$stored.DRY_RUN -or $stored.TARGETS -ne '127.0.0.1' -or $stored.CLOSE_APPS.Count -or
@@ -118,35 +159,40 @@ try {
             $stored.RECOVERY_COMMANDS -isnot [array] -or $stored.RECOVERY_COMMANDS.Count) {
             throw 'Unexpected clean profile.'
         }
-    } finally { Close-TestEditor $first }
+    } finally { Close-TestEditor $isolated }
     # The next opening must use the saved duration, not the default.
     $stored.HISTORY_DAYS = 3
-    # Round-trip singleton lists through a new Settings process in dry run.
+    # Round-trip singleton lists from both response tabs through a new Settings process in dry run.
     $appPath = Join-Path $sandbox 'Sample app.exe'
+    $stored.CLOSE_APPS = @(@{ Image = 'Example failure.exe'; Enabled = $true })
     $stored.RECOVERY_APPS = @(@{ Value = $appPath; Enabled = $false })
     $stored.RECOVERY_COMMANDS = @(@{ Value = 'echo "Recovery fixture"'; Enabled = $true })
     [IO.File]::WriteAllText($fixture, ($stored | ConvertTo-Json -Depth 5 -Compress))
-    if ([IO.File]::ReadAllText($events) -cne $expired) { throw 'Duplicate launch or Save repeated cleanup.' }
+    if ([IO.File]::ReadAllText($events) -cne $expired) { throw 'Apply repeated cleanup.' }
     $format = 'yyyy-MM-dd HH:mm:ss zzz'
     $culture = [Globalization.CultureInfo]::InvariantCulture
     $old = [DateTimeOffset]::Now.AddDays(-4).ToString($format,$culture) + '  Expired'
     $keep = [DateTimeOffset]::Now.AddDays(-2).ToString($format,$culture) + '  Retained'
     [IO.File]::WriteAllLines($events, [string[]]@($old,$keep))
-    $reopened = Open-TestEditor
+    # Removing the simulated copy must allow Apply to reinstall it without any edits.
+    [IO.File]::Delete($startupCopy)
+    $reopened = Open-IsolatedEditor
     try {
         $window = Wait-TestEditor $reopened
         $loaded = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,
             'Loaded saved settings from this Windows account. All copies share them.')
         if (!$window.FindFirst([Windows.Automation.TreeScope]::Descendants, $loaded)) { throw 'Profile did not reopen.' }
         $before = [IO.File]::ReadAllText($fixture)
-        Invoke-TestSave $window
+        Invoke-IsolatedApply $window $reopened
         for ($i=0; $i -lt 50 -and [IO.File]::ReadAllText($fixture) -ceq $before; $i++) { Start-Sleep -Milliseconds 100 }
         $updated = [IO.File]::ReadAllText($fixture)
         $again = ConvertFrom-Json -InputObject $updated
-        if ($updated -ceq $before -or !$again.DRY_RUN -or $again.RECOVERY_APPS.Count -ne 1 -or
+        if ($updated -ceq $before -or !$again.DRY_RUN -or $again.HISTORY_DAYS -ne 3 -or
+            $again.CLOSE_APPS.Count -ne 1 -or !$again.CLOSE_APPS[0].Enabled -or
+            $again.CLOSE_APPS[0].Image -cne 'Example failure.exe' -or $again.RECOVERY_APPS.Count -ne 1 -or
             $again.RECOVERY_APPS[0].Value -cne $appPath -or $again.RECOVERY_APPS[0].Enabled -or
             $again.RECOVERY_COMMANDS.Count -ne 1 -or !$again.RECOVERY_COMMANDS[0].Enabled -or
-            $again.RECOVERY_COMMANDS[0].Value -cne 'echo "Recovery fixture"') { throw 'Reopening lost recovery settings.' }
+            $again.RECOVERY_COMMANDS[0].Value -cne 'echo "Recovery fixture"') { throw 'Reopening lost applied settings.' }
         if (([IO.File]::ReadAllLines($events) -join '|') -cne $keep) {
             throw 'Reopened Settings did not clean the saved three-day range.'
         }
@@ -162,4 +208,4 @@ try {
         if (Test-Path -LiteralPath $sandbox) { throw 'Launch test directory remains.' }
     }
 }
-'PASS: both batch entry points, loopback check, editor handoff, accessible save, recovery actions, reopen and exit.'
+'PASS: both batch entry points, loopback check, editor handoff, isolated Apply, Startup install, both responses, reopen and exit.'

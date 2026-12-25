@@ -197,7 +197,7 @@ function Test-Appearance {
         if ((Get-WindowsAppearance).Dark -eq $dark -or $modeButton.ShowSun -eq $symbol -or
             [IO.File]::ReadAllText($appearancePath) -ne $expected -or $form.BackColor -eq $original -or
             ($form.Controls | Where-Object Text -eq 'Follow Windows')) { throw 'Unexpected appearance after switching.' }
-        foreach ($control in $save,$hostBox,$appList,$ruleBox,$historyBox,$testButton,$recoveryApps,$recoveryCommands,$recoveryDryRun) {
+        foreach ($control in $apply,$hostBox,$appList,$ruleBox,$historyBox,$testButton,$recoveryApps,$recoveryCommands,$recoveryDryRun) {
             if (!$control.AccessibleName -or
                 [WatchdogAppearance.NativeTheme]::Contrast($control.BackColor,$control.ForeColor) -lt 4.5) {
                 throw "Control contrast or accessible name missing for $($control.AccessibleName)."
@@ -272,7 +272,7 @@ function Test-RetentionWindow {
 
 $probe.Add_Tick({
     try {
-        if ($settingsPath -ne $fixture) { throw 'Profile escaped test directory.' }
+        if ($startupOptions.Folder -ne (Join-Path $sandbox 'Startup') -or $settingsPath -ne $fixture) { throw 'Profile escaped test directory.' }
         switch ($check.Step) {
             'Start' {
                 if (!$dryRun.Checked -or !$editorState.Recover) { throw 'Missing dry-run recovery.' }
@@ -316,16 +316,16 @@ $probe.Add_Tick({
                 $oldEvent = New-TestEvent ([DateTimeOffset]::Now.AddHours(-30)) 'Older sample'
                 [IO.File]::WriteAllText($eventPath, $oldEvent)
                 $check.Step = 'Recover'
-                $save.PerformClick()
+                $apply.PerformClick()
                 if ($oldEvent -cnotin $historyBox.Lines) { throw 'Saved range did not update the display.' }
                 $historyDays.Value = 1
-                $save.PerformClick()
+                $apply.PerformClick()
                 if ((Read-WatchdogSettings).HISTORY_DAYS -ne 1) { throw 'An explicit one-day setting was lost.' }
                 $tabs.SelectedTab = $monitor
                 $tabs.SelectedTab = $history
                 $refresh.PerformClick()
                 if ($historyBox.Text -or [IO.File]::ReadAllText($eventPath) -cne $oldEvent) {
-                    throw 'Save, navigation or refresh removed an old event before reopening Settings.'
+                    throw 'Apply, navigation or refresh removed an old event before reopening Settings.'
                 }
                 $tabs.SelectedTab = $monitor
                 if ($check.Error) { return }
@@ -336,31 +336,40 @@ $probe.Add_Tick({
                     throw 'Unknown setting did not survive migration.'
                 }
                 $savedText = [IO.File]::ReadAllText($fixture)
+                $trialCopy = Join-Path $sandbox 'Startup\JAM Network Watchdog.bat'
+                if (![IO.File]::Exists($trialCopy)) { throw 'Profile repair did not install the test launcher.' }
+                [IO.File]::Delete($trialCopy)
                 $inputs.MAX_FAILS.Value = 9
                 $check.Step = 'Locked'
                 $reader = [IO.File]::Open($fixture,'Open','Read','Read')
-                try { $save.PerformClick() } finally { $reader.Dispose() }
+                try { $apply.PerformClick() } finally { $reader.Dispose() }
                 if ($check.Error) { return }
                 if ([IO.File]::ReadAllText($fixture) -cne $savedText -or $inputs.MAX_FAILS.Value -ne 9 -or
+                    [IO.File]::Exists($trialCopy) -or
                     @(Get-ChildItem -LiteralPath $directory -Filter '*.tmp').Count) {
-                    throw 'Failed write changed saved data, lost edits or left temporary files.'
+                    throw 'Failed write changed Startup or settings, lost edits or left temporary files.'
                 }
                 $check.Step = 'Retry'
-                $save.PerformClick()
-                if ((Read-WatchdogSettings).MAX_FAILS -ne 9) { throw 'Save did not recover after releasing the file.' }
+                $apply.PerformClick()
+                if ((Read-WatchdogSettings).MAX_FAILS -ne 9 -or ![IO.File]::Exists($trialCopy)) {
+                    throw 'Apply did not recover after releasing the file.'
+                }
+                [IO.File]::Delete($trialCopy)
                 $check.Step = 'Live'
                 $dryRun.Checked = $false
                 $inputs.SHUTDOWN_DELAY_MINUTES.Value = 0
-                $save.PerformClick()
+                $apply.PerformClick()
                 if ($check.Error) { return }
-                if (!(Read-WatchdogSettings).DRY_RUN) { throw 'Canceled live settings were saved.' }
+                if (!(Read-WatchdogSettings).DRY_RUN -or [IO.File]::Exists($trialCopy)) {
+                    throw 'Canceling live settings changed Startup or dry run.'
+                }
                 $dryRun.Checked = $true
                 [IO.File]::WriteAllText($fixture, 'changed elsewhere')
                 $check.Step = 'Stale'
-                $save.PerformClick()
+                $apply.PerformClick()
                 if ($check.Error) { return }
-                if ([IO.File]::ReadAllText($fixture) -cne 'changed elsewhere' -or
-                    @(Get-ChildItem -LiteralPath $directory -Filter '*.tmp').Count) { throw 'Stale save overwrote edits or left files.' }
+                if ([IO.File]::ReadAllText($fixture) -cne 'changed elsewhere' -or [IO.File]::Exists($trialCopy) -or
+                    @(Get-ChildItem -LiteralPath $directory -Filter '*.tmp').Count) { throw 'Stale Apply overwrote edits or left files.' }
                 $check.Step = 'Unsaved'
                 $close.PerformClick()
             }
@@ -373,7 +382,8 @@ $probe.Add_Tick({
                 $dismiss.PerformClick()
             }
             'Live' {
-                if ($details.Text -notlike '*Closing*immediately*Force shutdown immediately*cancel*') {
+                if ($dialog.Text -cne 'Review before applying' -or $accept.Text -cne 'Apply settings' -or
+                    $details.Text -notlike '*Closing*immediately*Force shutdown immediately*cancel*') {
                     throw 'Missing live-action warning.'
                 }
                 $dismiss.PerformClick()
@@ -437,4 +447,4 @@ try {
         if (Test-Path -LiteralPath $sandbox) { throw 'Test directory remains.' }
     }
 }
-"PASS: Settings recovery ($Scenario), save safeguards and dialog behavior."
+"PASS: Settings recovery ($Scenario), Apply safeguards and dialog behavior."
