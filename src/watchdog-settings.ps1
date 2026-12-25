@@ -215,7 +215,7 @@ function Show-WatchdogLicense {
     } finally { $window.Dispose() }
 }
 
-$headerClick = [WatchdogAppearance.HeaderClick]::new($form, $mark, $tabs, { Show-WatchdogLicense })
+$headerClick = [WatchdogAppearance.HeaderClick]::new($form, { Show-WatchdogLicense })
 $monitor = [Windows.Forms.TabPage]::new('Monitoring')
 $response = [Windows.Forms.TabPage]::new('Failure response')
 $recovery = [Windows.Forms.TabPage]::new('Recovery response')

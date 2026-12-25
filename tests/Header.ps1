@@ -43,13 +43,12 @@ function Test-Header {
         $form.Tag.Fit($form,$form.Font.Name,$factor,$title)
         $form.AutoScrollPosition = [Drawing.Point]::Empty
         $area = $headerClick.Bounds
-        $scale = [WatchdogAppearance.NativeTheme]::GetDpiForWindow($form.Handle) * $factor / 96
+        $scale = [WatchdogAppearance.NativeTheme]::GetDpiForWindow($form.Handle) / 96
         if ($area.Width -ne [Math]::Round(8 * $scale) -or $area.Height -ne $area.Width -or
-            [Math]::Abs($area.Left + $area.Right - $mark.Left - $mark.Right) -gt 1 -or
-            $area.Top -lt $mark.Bottom -or $area.Bottom -gt $tabs.Top) { throw 'Unexpected header bounds.' }
+            $area.Location -ne [Drawing.Point]::Empty) { throw 'Unexpected header bounds.' }
     }
     $script:inside = [Drawing.Point]::new($area.Left + 1,$area.Top + 1)
-    $outside = [Drawing.Point]::new($area.Left - 1,$inside.Y)
+    $outside = [Drawing.Point]::new($area.Right,$inside.Y)
     if ($form.GetChildAtPoint($inside)) { throw 'A control covers the header.' }
     Send-Mouse 0x201 $inside None
     Send-Mouse 0x202 $inside None

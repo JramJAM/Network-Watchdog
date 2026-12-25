@@ -188,37 +188,31 @@ namespace WatchdogAppearance {
         [DllImport("user32.dll")]
         private static extern short GetKeyState(Keys key);
         private readonly Form owner;
-        private readonly Control mark, tabs;
         private readonly Action open;
         private Rectangle target, drag;
         private bool pending;
 
-        public HeaderClick(Form owner, Control mark, Control tabs, Action open) {
+        public HeaderClick(Form owner, Action open) {
             this.owner = owner;
-            this.mark = mark;
-            this.tabs = tabs;
             this.open = open;
             owner.MouseDown += Press;
             owner.MouseMove += delegate(object sender, MouseEventArgs e) {
-                if (!target.IsEmpty && !Inside(e.Location, MouseButtons.Left)) Cancel();
+                // A final move can arrive with the left button already up.
+                if (!target.IsEmpty && (!Inside(e.Location) ||
+                    (Control.MouseButtons & ~MouseButtons.Left) != MouseButtons.None)) Cancel();
             };
             owner.MouseUp += Release;
             owner.MouseCaptureChanged += delegate { if (!owner.Capture) Cancel(); };
             owner.Deactivate += delegate { Cancel(); };
             owner.Leave += delegate { Cancel(); };
-            owner.Disposed += delegate { Cancel(); };
-            mark.LocationChanged += delegate { Cancel(); };
-            mark.SizeChanged += delegate { Cancel(); };
+            Application.AddMessageFilter(this);
+            owner.Disposed += delegate { Application.RemoveMessageFilter(this); };
         }
 
         public Rectangle Bounds {
             get {
-                int gap = tabs.Top - mark.Bottom;
-                var layout = owner.Tag as DialogLayout;
-                if (layout == null || gap <= 0) return Rectangle.Empty;
-                int side = Math.Min(gap, (int)Math.Round(8 * layout.Scale));
-                return new Rectangle(mark.Left + (mark.Width - side) / 2,
-                    mark.Bottom + (gap - side + 1) / 2, side, side);
+                int side = (int)Math.Round(8 * NativeTheme.GetDpiForWindow(owner.Handle) / 96.0);
+                return new Rectangle(0, 0, side, side);
             }
         }
 
@@ -233,36 +227,49 @@ namespace WatchdogAppearance {
                 !owner.Capture || !owner.ContainsFocus || !ShiftOnly() || !Bounds.Contains(e.Location)) return;
             target = Bounds;
             var size = SystemInformation.DragSize;
-            drag = new Rectangle(e.X - size.Width / 2, e.Y - size.Height / 2, size.Width, size.Height);
-            Application.AddMessageFilter(this);
+            // Use the same movement tolerance on either side of the press.
+            int dx = size.Width / 2, dy = size.Height / 2;
+            drag = new Rectangle(e.X - dx, e.Y - dy, 2 * dx + 1, 2 * dy + 1);
         }
 
-        private bool Inside(Point p, MouseButtons buttons) {
-            return owner.Capture && owner.ContainsFocus && Control.MouseButtons == buttons && ShiftOnly() &&
+        private bool Inside(Point p) {
+            return owner.Capture && owner.ContainsFocus && ShiftOnly() &&
                 target == Bounds && target.Contains(p) && drag.Contains(p);
         }
 
-        // The focused editor may consume keys before they reach the form.
-        // Observe them only during the press and never swallow input.
+        // A scrolled child can cover the client origin. Route only the matching
+        // press to the form so WinForms owns capture for the rest of the click.
         public bool PreFilterMessage(ref Message m) {
+            const int LeftDown = 0x201;
+            if (target.IsEmpty) {
+                if (m.Msg != LeftDown || pending || !owner.IsHandleCreated || m.HWnd == owner.Handle ||
+                    !owner.Enabled || !owner.ContainsFocus || !ShiftOnly() || Control.MouseButtons != MouseButtons.Left)
+                    return false;
+                var child = Control.FromHandle(m.HWnd);
+                if (child == null || child.FindForm() != owner) return false;
+                var local = new Point(unchecked((int)m.LParam.ToInt64()));
+                var point = owner.PointToClient(child.PointToScreen(local));
+                if (!Bounds.Contains(point)) return false;
+                var press = Message.Create(owner.Handle, LeftDown, m.WParam, (IntPtr)((point.Y << 16) | point.X));
+                owner.WindowTarget.OnMessage(ref press);
+                return true;
+            }
+            // Observe modifier transitions before a focused editor can consume them.
             const int KeyDown = 0x100, KeyUp = 0x101, SysKeyDown = 0x104, SysKeyUp = 0x105;
             const int Wheel = 0x20a, HorizontalWheel = 0x20e;
-            if (m.Msg == KeyDown && (Keys)m.WParam.ToInt32() == Keys.ShiftKey &&
-                (m.LParam.ToInt64() & (1L << 30)) != 0) return false; // Auto-repeat.
+            if (m.Msg == KeyDown && (Keys)m.WParam.ToInt32() == Keys.ShiftKey && ShiftOnly()) return false;
             if (m.Msg == KeyDown || m.Msg == KeyUp || m.Msg == SysKeyDown || m.Msg == SysKeyUp ||
                 m.Msg == Wheel || m.Msg == HorizontalWheel) Cancel();
             return false;
         }
 
         private void Cancel() {
-            if (target.IsEmpty) return;
             target = Rectangle.Empty;
-            Application.RemoveMessageFilter(this);
         }
 
         private void Release(object sender, MouseEventArgs e) {
             if (target.IsEmpty) return;
-            bool valid = e.Button == MouseButtons.Left && Inside(e.Location, MouseButtons.None);
+            bool valid = e.Button == MouseButtons.Left && Control.MouseButtons == MouseButtons.None && Inside(e.Location);
             Cancel();
             if (!valid) return;
             // Let WinForms finish releasing mouse capture before entering a modal loop.
@@ -284,7 +291,6 @@ namespace WatchdogAppearance {
         private int lastDpi;
         private bool compact;
         private float lastScale;
-        internal float Scale { get { return lastScale * lastDpi / 96f; } }
         private Rectangle lastWork;
 
         public DialogLayout(Form form) {
