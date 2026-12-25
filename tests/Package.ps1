@@ -90,7 +90,7 @@ function Assert-PortableRoot([string]$folder) {
 
 function Assert-PackageContents($Archive, $Destination) {
     $expected = @("$product.bat", 'settings.bat', 'app/LICENSE', 'app/README.md',
-        'app/watchdog-settings.ps1', 'app/watchdog-theme.cs', 'app/watchdog-theme.ps1',
+        'app/watchdog-settings.ps1', 'app/watchdog-recovery.ps1', 'app/watchdog-theme.cs', 'app/watchdog-theme.ps1',
         'app/watchdog-palettes.ps1', 'app/watchdog-theme-library.ps1')
     [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)
     $folder = Join-Path $Destination $product
@@ -165,7 +165,8 @@ try {
     . (Get-ConfigurationBlock (Join-Path $clean $product))
     if ($settingsPath -ne $fixture) { throw 'Unexpected profile path.' }
     $fresh = Read-WatchdogSettings
-    if (!$fresh.DRY_RUN -or $fresh.TARGETS -ne '127.0.0.1' -or $fresh.REQUIRED_HOSTS -or $fresh.CLOSE_APPS.Count) {
+    if (!$fresh.DRY_RUN -or $fresh.TARGETS -ne '127.0.0.1' -or $fresh.REQUIRED_HOSTS -or $fresh.CLOSE_APPS.Count -or
+        $fresh.RECOVERY_APPS.Count -or $fresh.RECOVERY_COMMANDS.Count) {
         throw 'Unsafe packaged defaults.'
     }
     $moved = Join-Path $sandbox "moved $([char]0x03A9) & folder"
@@ -187,6 +188,7 @@ try {
         $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
         $loaded = Read-WatchdogSettings
         $expectedDays = if (Test-Path (Join-Path $sandbox "previous/$product/app/modern-color-schemes.json")) { 3 } else { 7 }
+        if ($loaded.RECOVERY_APPS.Count -or $loaded.RECOVERY_COMMANDS.Count) { throw 'Unexpected recovery actions.' }
         if ($loaded.HISTORY_DAYS -ne $expectedDays) { throw 'Unexpected retention period.' }
         if (!$loaded.DRY_RUN -or $loaded.TARGETS -ne '127.0.0.1 localhost' -or $loaded.FAILURE_RULE -ne 'Required' -or
             $loaded.REQUIRED_HOSTS -ne 'localhost' -or $loaded.MAX_FAILS -ne 7 -or $loaded.LOCK_WORKSTATION -or

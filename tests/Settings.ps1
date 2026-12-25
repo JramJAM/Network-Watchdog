@@ -82,13 +82,15 @@ function Test-HistoryNavigation {
     $expiredCurrent = New-TestEvent $now.AddHours(-169) 'Expired current event'
     $archived = New-TestEvent $now.AddHours(-167) 'Recent archived event'
     $tabs.SelectedTab = $monitor
-    foreach ($start in 0,1) {
+    foreach ($start in 0,1,2) {
         $from = $tabs.GetTabRect($start)
-        $target = $tabs.GetTabRect(2)
+        $target = $tabs.GetTabRect(3)
         foreach ($x in ($target.Left + $target.Width/2),($target.Left + 2),($target.Right - 3)) {
             Invoke-HeaderPress ($from.Left + $from.Width/2) ($from.Top + $from.Height/2)
             if ($tabs.SelectedIndex -ne $start) { throw 'Could not return to the starting page.' }
-            if ($start) { [void]$appList.Focus() } else { [void]$hostBox.Focus() }
+            if ($start -eq 2) { [void]$recoveryApps.Focus() }
+            elseif ($start -eq 1) { [void]$appList.Focus() }
+            else { [void]$hostBox.Focus() }
             $sample = New-TestEvent $now.AddMinutes(-1) "Simulated event from page $start at $x"
             [IO.File]::WriteAllLines("$eventPath.1", [string[]]@($expiredArchive, $archived))
             [IO.File]::WriteAllText($eventPath, $sample)
@@ -116,12 +118,12 @@ function Test-HistoryNavigation {
 
 function Test-SplitLayout {
     $first = $tabs.GetTabRect(0)
-    $last = $tabs.GetTabRect(2)
+    $last = $tabs.GetTabRect(3)
     if ([Math]::Abs($first.Left - ($tabs.ClientSize.Width - $last.Right)) -gt 3 -or
         $first.Top -ne $last.Top -or $first.Left -lt 0 -or $last.Right -gt $tabs.ClientSize.Width) {
-        throw 'The three settings tabs must be centered in a single row.'
+        throw 'The four settings tabs must be centered in a single row.'
     }
-    foreach ($i in 2,1,0) {
+    foreach ($i in 3,2,1,0) {
         $r = $tabs.GetTabRect($i)
         foreach ($x in ($r.Left + $r.Width/2),($r.Left + 2),($r.Right - 3)) {
             Assert-HeaderRouting $x ($r.Top + $r.Height/2)
@@ -146,7 +148,7 @@ function Test-SplitLayout {
     }
     # Activate each page so Windows Forms applies its current display rectangle.
     try {
-        foreach ($page in $monitor,$response,$history) {
+        foreach ($page in $monitor,$response,$recovery,$history) {
             $tabs.SelectedTab = $page
             foreach ($control in $page.Controls) {
                 if (!$page.ClientRectangle.Contains($control.Bounds)) {
@@ -195,7 +197,7 @@ function Test-Appearance {
         if ((Get-WindowsAppearance).Dark -eq $dark -or $modeButton.ShowSun -eq $symbol -or
             [IO.File]::ReadAllText($appearancePath) -ne $expected -or $form.BackColor -eq $original -or
             ($form.Controls | Where-Object Text -eq 'Follow Windows')) { throw 'Unexpected appearance after switching.' }
-        foreach ($control in $save,$hostBox,$appList,$ruleBox,$historyBox,$testButton) {
+        foreach ($control in $save,$hostBox,$appList,$ruleBox,$historyBox,$testButton,$recoveryApps,$recoveryCommands,$recoveryDryRun) {
             if (!$control.AccessibleName -or
                 [WatchdogAppearance.NativeTheme]::Contrast($control.BackColor,$control.ForeColor) -lt 4.5) {
                 throw "Control contrast or accessible name missing for $($control.AccessibleName)."

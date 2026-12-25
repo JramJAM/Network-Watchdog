@@ -70,6 +70,16 @@ function Wait-TestEditor($process) {
     }
     throw 'The Settings window did not open.'
 }
+function Invoke-TestSave($window) {
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Save')
+    $saveControl = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    # Some Framework clients expose only a native handle for WinForms.
+    # Verify and invoke the accessible push button through MSAA there.
+    $invoke = $null
+    if ($saveControl.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        $invoke.Invoke()
+    } else { [WatchdogAccessible]::InvokeSave([IntPtr]::new($saveControl.Current.NativeWindowHandle)) }
+}
 function Close-TestEditor($process) {
     if (!$process) { return }
     try {
@@ -100,23 +110,22 @@ try {
                 throw "The duplicate editor did not hand off. Exit code $($second.ExitCode), first closed $($first.HasExited)."
             }
         } finally { Close-TestEditor $second }
-        $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Save')
-        $saveControl = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-        # Some Framework clients expose only a native handle for WinForms.
-        # Verify and invoke the accessible push button through MSAA there.
-        $invoke = $null
-        if ($saveControl.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
-            $invoke.Invoke()
-        } else { [WatchdogAccessible]::InvokeSave([IntPtr]::new($saveControl.Current.NativeWindowHandle)) }
+        Invoke-TestSave $window
         for ($i=0; $i -lt 50 -and ![IO.File]::Exists($fixture); $i++) { Start-Sleep -Milliseconds 100 }
         $stored = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($fixture))
-        if ($stored.HISTORY_DAYS -ne 7 -or !$stored.DRY_RUN -or $stored.TARGETS -ne '127.0.0.1' -or $stored.CLOSE_APPS.Count) {
+        if ($stored.HISTORY_DAYS -ne 7 -or !$stored.DRY_RUN -or $stored.TARGETS -ne '127.0.0.1' -or $stored.CLOSE_APPS.Count -or
+            $stored.RECOVERY_APPS -isnot [array] -or $stored.RECOVERY_APPS.Count -or
+            $stored.RECOVERY_COMMANDS -isnot [array] -or $stored.RECOVERY_COMMANDS.Count) {
             throw 'Unexpected clean profile.'
         }
     } finally { Close-TestEditor $first }
     # The next opening must use the saved duration, not the default.
     $stored.HISTORY_DAYS = 3
-    [IO.File]::WriteAllText($fixture, ($stored | ConvertTo-Json -Depth 5))
+    # Round-trip singleton lists through a new Settings process in dry run.
+    $appPath = Join-Path $sandbox 'Sample app.exe'
+    $stored.RECOVERY_APPS = @(@{ Value = $appPath; Enabled = $false })
+    $stored.RECOVERY_COMMANDS = @(@{ Value = 'echo "Recovery fixture"'; Enabled = $true })
+    [IO.File]::WriteAllText($fixture, ($stored | ConvertTo-Json -Depth 5 -Compress))
     if ([IO.File]::ReadAllText($events) -cne $expired) { throw 'Duplicate launch or Save repeated cleanup.' }
     $format = 'yyyy-MM-dd HH:mm:ss zzz'
     $culture = [Globalization.CultureInfo]::InvariantCulture
@@ -129,6 +138,15 @@ try {
         $loaded = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,
             'Loaded saved settings from this Windows account. All copies share them.')
         if (!$window.FindFirst([Windows.Automation.TreeScope]::Descendants, $loaded)) { throw 'Profile did not reopen.' }
+        $before = [IO.File]::ReadAllText($fixture)
+        Invoke-TestSave $window
+        for ($i=0; $i -lt 50 -and [IO.File]::ReadAllText($fixture) -ceq $before; $i++) { Start-Sleep -Milliseconds 100 }
+        $updated = [IO.File]::ReadAllText($fixture)
+        $again = ConvertFrom-Json -InputObject $updated
+        if ($updated -ceq $before -or !$again.DRY_RUN -or $again.RECOVERY_APPS.Count -ne 1 -or
+            $again.RECOVERY_APPS[0].Value -cne $appPath -or $again.RECOVERY_APPS[0].Enabled -or
+            $again.RECOVERY_COMMANDS.Count -ne 1 -or !$again.RECOVERY_COMMANDS[0].Enabled -or
+            $again.RECOVERY_COMMANDS[0].Value -cne 'echo "Recovery fixture"') { throw 'Reopening lost recovery settings.' }
         if (([IO.File]::ReadAllLines($events) -join '|') -cne $keep) {
             throw 'Reopened Settings did not clean the saved three-day range.'
         }
@@ -144,4 +162,4 @@ try {
         if (Test-Path -LiteralPath $sandbox) { throw 'Launch test directory remains.' }
     }
 }
-'PASS: both batch entry points, loopback check, editor handoff, accessible save, reopen and exit.'
+'PASS: both batch entry points, loopback check, editor handoff, accessible save, recovery actions, reopen and exit.'

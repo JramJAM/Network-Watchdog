@@ -63,8 +63,8 @@ and extracting a new version leaves existing Startup copies in place.
    three entries with this case, `JAM Network Watchdog.bat`, `settings.bat`
    and `app/`. Verify that `settings.bat` matches the reviewed
    `JAM Network Watchdog Settings.bat` byte for byte and opens
-   `app/watchdog-settings.ps1` directly. Check `app/` for the four PowerShell
-   scripts (including `watchdog-theme-library.ps1`), C# helper, `LICENSE`, `README.md` and
+   `app/watchdog-settings.ps1` directly. Check `app/` for the five PowerShell
+   scripts (including `watchdog-recovery.ps1` and `watchdog-theme-library.ps1`), C# helper, `LICENSE`, `README.md` and
    referenced screenshots. Exclude all theme catalogs and user profile files.
    The `-TestWorkingTree` build option is for local tests only.
 4. Extract that exact ZIP outside the checkout. Test clean startup and a

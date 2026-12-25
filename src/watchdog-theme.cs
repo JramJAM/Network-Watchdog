@@ -629,11 +629,11 @@ namespace WatchdogAppearance {
                     using (var b = new SolidBrush(swatches[i]))
                         g.FillEllipse(b, frame.Right-u(44-i*7),y+u(9),u(6),u(6));
 
-                string[] tabs = { "Monitoring", "Failure response", "Event history" };
+                string[] tabs = { "Monitoring", "Failure", "Recovery", "History" };
                 var center = Line | TextFormatFlags.HorizontalCenter;
-                int third = (w-u(16))/3;
-                for (int i=0; i<3; i++) {
-                    Rectangle tab = new Rectangle(x+u(8)+i*third,y+u(23),third,u(18));
+                int tabWidth = (w-u(16))/tabs.Length;
+                for (int i=0; i<tabs.Length; i++) {
+                    Rectangle tab = new Rectangle(x+u(8)+i*tabWidth,y+u(23),tabWidth,u(18));
                     Round(g,tab,u(3),i==0 ? action : surface,accent,unit);
                     TextRenderer.DrawText(g,tabs[i],label,tab,i==0 ? onAction : accent,center);
                 }

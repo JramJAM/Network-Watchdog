@@ -19,7 +19,7 @@ try {
     if ($watchdogDirectory -ne (Join-Path $sandbox 'NetworkWatchdog')) { throw 'Unsafe test path.' }
     [void][IO.Directory]::CreateDirectory($watchdogDirectory)
     foreach ($functionName in 'Write-WatchdogEvent','Get-WatchdogCheck','Initialize-WatchdogWorker',
-        'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse','Install-WatchdogStartupCopy','Test-WatchdogRetry',
+        'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse','Invoke-WatchdogRecovery','Install-WatchdogStartupCopy','Test-WatchdogRetry',
         'Assert-WatchdogState','Wait-WatchdogDelay','Assert-WatchdogWorker','Exit-WatchdogGate',
         'Initialize-WatchdogShutdown','Start-WatchdogShutdown','Stop-WatchdogShutdown','Complete-WatchdogShutdown') {
         $definition = $code.Ast.Find({

@@ -91,6 +91,8 @@ $watchdogDefaults = [ordered]@{
     LOCK_WORKSTATION = $true
     SCHEDULE_SHUTDOWN = $true
     CLOSE_APPS = @()
+    RECOVERY_APPS = @()
+    RECOVERY_COMMANDS = @()
 }
 $watchdogNumbers = @(
     @{ Key = 'STARTUP_GRACE_SECONDS'; Label = 'Startup grace period (seconds)'; Min = 0; Max = 99999 }
@@ -156,6 +158,32 @@ function ConvertTo-WatchdogApps($Apps) {
 }
 
 # BEGIN WATCHDOG VALIDATION
+# The same data is read from JSON, the editor and the worker's per-round state.
+function ConvertTo-WatchdogRecoveryEntries($Entries, [string]$Kind) {
+    if ($Entries -isnot [array]) { throw 'Recovery actions must be lists.' }
+    $comparison = if ($Kind -eq 'App') { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    $seen = [Collections.Generic.HashSet[string]]::new($comparison)
+    foreach ($entry in $Entries) {
+        if (($entry -isnot [Collections.IDictionary] -and $entry -isnot [pscustomobject]) -or
+            $entry.Enabled -isnot [bool] -or $entry.Value -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($entry.Value) -or $entry.Value -match '[\x00\r\n]') {
+            throw 'Each recovery action needs a single line and a checked or unchecked state.'
+        }
+        $value = $entry.Value
+        if ($Kind -eq 'App') {
+            # Never interpret an app path as a command, shortcut or file association.
+            if ($value -notmatch '^[A-Za-z]:\\(?:[^\\/:*?"<>|\x00-\x1f]+\\)*[^\\/:*?"<>|\x00-\x1f]+\.exe$' -or
+                $value -match '[. ]\\' -or $value.Length -gt 32767) {
+                throw 'Choose an .exe file with a full drive path. Use Commands to run for arguments.'
+            }
+        } elseif ($value.Length -gt 8000) {
+            throw 'A recovery command must fit on one line of 8,000 characters or fewer.'
+        }
+        if (!$seen.Add($value.Trim())) { throw 'This recovery action is already listed.' }
+        [ordered]@{ Value = $value; Enabled = $entry.Enabled }
+    }
+}
+
 function ConvertTo-WatchdogSettings([Collections.IDictionary]$Values) {
     $result = [ordered]@{}
     if ($Values.TARGETS -isnot [string]) { throw 'Enter a list of hosts.' }
@@ -173,7 +201,8 @@ function ConvertTo-WatchdogSettings([Collections.IDictionary]$Values) {
         }
         $result[$field.Key] = $number
     }
-    foreach ($key in 'FAILURE_RULE', 'REQUIRED_HOSTS', 'DRY_RUN', 'LOCK_WORKSTATION', 'SCHEDULE_SHUTDOWN', 'CLOSE_APPS') {
+    foreach ($key in 'FAILURE_RULE', 'REQUIRED_HOSTS', 'DRY_RUN', 'LOCK_WORKSTATION', 'SCHEDULE_SHUTDOWN', 'CLOSE_APPS',
+        'RECOVERY_APPS', 'RECOVERY_COMMANDS') {
         $result[$key] = $watchdogDefaults[$key]
         if ($Values.Contains($key)) { $result[$key] = $Values[$key] }
     }
@@ -196,6 +225,8 @@ function ConvertTo-WatchdogSettings([Collections.IDictionary]$Values) {
         throw 'Review the missing live actions in Settings.'
     }
     $result.CLOSE_APPS = @(ConvertTo-WatchdogApps $result.CLOSE_APPS)
+    $result.RECOVERY_APPS = @(ConvertTo-WatchdogRecoveryEntries $result.RECOVERY_APPS App)
+    $result.RECOVERY_COMMANDS = @(ConvertTo-WatchdogRecoveryEntries $result.RECOVERY_COMMANDS Command)
     return $result
 }
 # END WATCHDOG VALIDATION
@@ -386,6 +417,58 @@ function Invoke-WatchdogResponse($Settings) {
     }
 }
 
+function New-WatchdogRecoveryStartInfo([string]$Kind, [string]$Value) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.UseShellExecute = $false
+    if ($Kind -eq 'App') {
+        $info.FileName = $Value
+        $info.WorkingDirectory = [IO.Path]::GetDirectoryName($Value)
+    } else {
+        # cmd /s consumes just the outer quotes. Preserve the user's inner quoting.
+        $info.FileName = [IO.Path]::Combine([Environment]::SystemDirectory, 'cmd.exe')
+        $info.Arguments = '/d /v:off /s /c "' + $Value + '"'
+        $info.WorkingDirectory = [Environment]::SystemDirectory
+        $info.CreateNoWindow = $true
+    }
+    foreach ($key in @($info.EnvironmentVariables.Keys)) {
+        if ($key -like 'WATCHDOG_*') { $info.EnvironmentVariables.Remove($key) }
+    }
+    return $info
+}
+
+function Start-WatchdogRecoveryAction($Kind, $Value) {
+    $info = New-WatchdogRecoveryStartInfo $Kind $Value
+    $child = [Diagnostics.Process]::Start($info)
+    if (!$child) { throw 'Could not start a recovery action.' }
+    # Do not wait for an interactive app or a long-running command to finish.
+    $child.Dispose()
+}
+
+function Invoke-WatchdogRecovery($Settings) {
+    foreach ($kind in 'App','Command') {
+        $position = 0
+        $entries = if ($kind -eq 'App') { $Settings.RECOVERY_APPS } else { $Settings.RECOVERY_COMMANDS }
+        foreach ($entry in $entries) {
+            $position++
+            if (!$entry.Enabled) { continue }
+            $label = if ($kind -eq 'App') { "recovery app #$position" } else { "recovery command #$position" }
+            if ($Settings.DRY_RUN) {
+                Write-WatchdogEvent "Dry run: would start $label."
+                continue
+            }
+            Assert-WatchdogWorker
+            try {
+                Start-WatchdogRecoveryAction $kind $entry.Value
+                if ($kind -eq 'Command') { Write-WatchdogEvent "Submitted $label to Command Prompt." }
+                else { Write-WatchdogEvent "Started $label." }
+            } catch {
+                # Process exceptions can contain a private path or the command line.
+                Write-WatchdogEvent "Could not start $label. Review Recovery response in Settings."
+            }
+        }
+    }
+}
+
 function Invoke-WatchdogCommand([string]$FileName, [string]$Arguments) {
     if ($workerProcess.HasExited) { exit 1 }
     $path = Join-Path $env:SystemRoot ('System32\' + $FileName)
@@ -483,6 +566,7 @@ function Initialize-WatchdogWorker([string]$Mode) {
         Settings = $settings
         Failures = $failures
         Responding = $false
+        RecoveryPending = $false
         Countdown = $false
         Deadline = $null
         ShutdownExpired = $false
@@ -503,6 +587,9 @@ function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
     } else {
         $check = Get-WatchdogCheck $settings $State.Failures $names $recoveryHosts
         Assert-WatchdogWorker
+        # Only a real threshold breach arms recovery. An interrupted console
+        # starts the existing failure response but proves no host was down.
+        if (!$checkOnly -and $check.Triggered) { $State.RecoveryPending = $true }
         $triggerDetail = 'Failure threshold reached by {0} host(s).' -f $check.TriggerHosts.Count
     }
 
@@ -523,6 +610,13 @@ function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
             $State.Deadline = $null
             $State.ShutdownExpired = $false
         }
+    }
+
+    # Required hosts can cancel a shutdown before the rest return. Keep this
+    # separate from Responding until every host replies in one fresh round.
+    if ($State.RecoveryPending -and !$State.Responding -and $check.AllHostsReplied -and !$checkOnly) {
+        $State.RecoveryPending = $false
+        Invoke-WatchdogRecovery $settings
     }
 
     if (-not $State.Responding -and $check.Triggered) {
@@ -576,6 +670,7 @@ function Invoke-WatchdogCheckStep([hashtable]$State, [string]$Mode) {
 function Assert-WatchdogState($State) {
     if ($State -isnot [hashtable] -or $State.Settings -isnot [Collections.IDictionary] -or
         $State.Failures -isnot [hashtable] -or $State.Responding -isnot [bool] -or
+        $State.RecoveryPending -isnot [bool] -or
         $State.Countdown -isnot [bool] -or $State.ShutdownExpired -isnot [bool] -or
         ($null -ne $State.Deadline -and $State.Deadline -isnot [long]) -or
         ($State.Countdown -and !$State.Responding)) { throw 'Invalid worker state.' }
@@ -583,8 +678,10 @@ function Assert-WatchdogState($State) {
     foreach ($key in $watchdogDefaults.Keys) {
         if (!$values.Contains($key)) { throw 'Incomplete worker settings.' }
     }
-    if ($values.CLOSE_APPS -isnot [Collections.IList]) { throw 'Invalid worker app list.' }
-    $values.CLOSE_APPS = @($values.CLOSE_APPS)
+    foreach ($key in 'CLOSE_APPS','RECOVERY_APPS','RECOVERY_COMMANDS') {
+        if ($values[$key] -isnot [Collections.IList]) { throw 'Invalid worker action list.' }
+        $values[$key] = @($values[$key])
+    }
     $State.Settings = ConvertTo-WatchdogSettings $values
     foreach ($name in ($State.Settings.TARGETS -split ' ')) {
         $misses = $State.Failures[$name]

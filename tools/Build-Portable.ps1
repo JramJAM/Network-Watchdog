@@ -31,6 +31,7 @@ $files = [ordered]@{
     "$product.bat" = "$product.bat"
     "$product Settings.bat" = 'settings.bat'
     'src/watchdog-settings.ps1' = 'app/watchdog-settings.ps1'
+    'src/watchdog-recovery.ps1' = 'app/watchdog-recovery.ps1'
     'src/watchdog-theme.ps1' = 'app/watchdog-theme.ps1'
     'src/watchdog-theme.cs' = 'app/watchdog-theme.cs'
     'src/watchdog-palettes.ps1' = 'app/watchdog-palettes.ps1'

@@ -28,6 +28,26 @@ guard for contributors who use Git on Linux. For changes to that guard,
 run `python3 -I -B tests/test_linux_privacy.py -v`
 with Git and Python 3 on Linux or WSL.
 
+## Recovery response
+
+Change the recovery editor in `src/watchdog-recovery.ps1`. Keep the action
+schema, validation and monitor in the self-contained batch launcher. Use
+the isolated Recovery and RecoveryEditor tests with synthetic paths and
+commands. Never run actions from a real profile during development.
+
+A threshold breach in a supervised round arms recovery, even if no
+failure actions are enabled. An interrupted window alone cannot arm it.
+The Required rule may clear a failure before every host replies. Keep
+the recovery flag until a fresh round has replies from all monitored
+hosts and any pending Watchdog shutdown has been canceled. Consume the
+flag once, including in dry run. A new monitor starts unarmed.
+
+Start checked applications by full path and submit checked commands to
+Command Prompt without waiting for completion. Keep arguments, paths,
+command text and process exceptions out of events. These entries are
+plain text in the private Windows profile and temporary worker state.
+Never use credentials in examples or include settings files in a build.
+
 ## Settings colors
 
 The palette button sits immediately left of the sun/moon control at the top

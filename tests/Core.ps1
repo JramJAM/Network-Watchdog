@@ -16,6 +16,7 @@ function Wait-WatchdogDelay($seconds) { $waits.Add($seconds) }
 function Test-WatchdogReply($name) { return $name -in $answers }
 function ConvertTo-WatchdogApps($apps) { if ($apps.Count) { throw 'Unexpected app.' } }
 function Read-WatchdogSettings { ConvertTo-WatchdogSettings $profileData }
+function Invoke-WatchdogRecovery {}
 function Invoke-WatchdogResponse($settings) {
     if (!$settings.DRY_RUN) { throw 'Expected dry run.' }
     $events.Add('Respond')

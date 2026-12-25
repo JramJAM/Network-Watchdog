@@ -7,6 +7,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $productName = 'JAM Network Watchdog'
 try {
     . (Join-Path $PSScriptRoot 'watchdog-theme.ps1')
+    . (Join-Path $PSScriptRoot 'watchdog-recovery.ps1')
     $watchdogPath = Join-Path (Split-Path -Parent $PSScriptRoot) "$productName.bat"
     $source = [IO.File]::ReadAllText($watchdogPath)
     $config = [regex]::Match($source, '(?ms)^# BEGIN WATCHDOG CONFIGURATION\r?\n(.*?)^# END WATCHDOG CONFIGURATION\s*$')
@@ -178,8 +179,9 @@ $tabs = [WatchdogAppearance.Tabs]@{
 $form.Controls.Add($tabs)
 $monitor = [Windows.Forms.TabPage]::new('Monitoring')
 $response = [Windows.Forms.TabPage]::new('Failure response')
+$recovery = [Windows.Forms.TabPage]::new('Recovery response')
 $history = [Windows.Forms.TabPage]::new('Event history')
-foreach ($tab in $monitor, $response, $history) {
+foreach ($tab in $monitor, $response, $recovery, $history) {
     $tabs.TabPages.Add($tab)
 }
 
@@ -249,7 +251,7 @@ foreach ($field in $watchdogNumbers) {
 
 Add-Section $response 'Actions' 12 16
 $dryRun = Add-CheckBox $response 'Dry run' 12 55
-$null = Add-Label $response 'Log the selected actions without performing them.' 32 86 420 42
+$null = Add-Label $response 'Log failure and recovery actions without performing them.' 32 86 420 42
 $null = Add-Label $response 'These actions apply when a host check triggers a response or the monitor closes unexpectedly.' 12 133 440 50
 $lock = Add-CheckBox $response 'Lock the workstation' 12 190
 $shutdown = Add-CheckBox $response 'Schedule a forced shutdown' 12 226
@@ -278,8 +280,10 @@ $uncheckApps = Add-Button $response 'Uncheck all' 792 421 140
 $modeTip.SetToolTip($addApp, 'Type an .exe name or choose a running process.')
 $modeTip.SetToolTip($browseApps, 'Add one or more .exe files by name.')
 
+. Initialize-RecoveryPage
+
 Add-Section $history 'Recent events' 12 16 920
-$null = Add-Label $history 'Host and app numbers refer to the lists when monitoring started.' 12 57 920 24
+$null = Add-Label $history 'Host, app and command numbers refer to the lists when monitoring started.' 12 57 920 24
 $historyBox = Add-TextBox $history "$productName event history" 12 86 920 286
 $historyBox.ReadOnly = $true
 $refresh = Add-Button $history 'Refresh' 12 421 122
@@ -484,6 +488,9 @@ function Set-FormValues($values) {
     $dryRun.Checked = $values.DRY_RUN
     $lock.Checked = $values.LOCK_WORKSTATION
     $shutdown.Checked = $values.SCHEDULE_SHUTDOWN
+    Set-RecoveryRows $recoveryApps $values.RECOVERY_APPS
+    Set-RecoveryRows $recoveryCommands $values.RECOVERY_COMMANDS
+    Update-RecoveryControls
     $appList.BeginUpdate()
     try {
         $appList.Items.Clear()
@@ -537,6 +544,8 @@ function Get-FormValues {
         LOCK_WORKSTATION = $lock.Checked
         SCHEDULE_SHUTDOWN = $shutdown.Checked
         CLOSE_APPS = @(Get-AppEntries)
+        RECOVERY_APPS = @(Get-RecoveryRows $recoveryApps)
+        RECOVERY_COMMANDS = @(Get-RecoveryRows $recoveryCommands)
     }
     foreach ($field in $watchdogNumbers) { $values[$field.Key] = $inputs[$field.Key].Value }
     return $values
@@ -553,9 +562,14 @@ function Confirm-SettingsChange($values) {
         $warnings += 'The original settings will be copied to a private recovery file before replacement. Check your hosts and apps first.'
     }
     if (!$values.DRY_RUN) {
+        $openCount = @($values.RECOVERY_APPS | Where-Object Enabled).Count
+        $commandCount = @($values.RECOVERY_COMMANDS | Where-Object Enabled).Count
+        if ($openCount -or $commandCount) {
+            $warnings += "Recovery response will run once all hosts reply after an outage. Apps to open: $openCount. Commands to run: $commandCount. Save only actions you trust."
+        }
         $images = @($values.CLOSE_APPS | Where-Object Enabled | ForEach-Object Image)
         if ($values.LOCK_WORKSTATION -or $values.SCHEDULE_SHUTDOWN -or $images.Count) {
-            $warnings += 'The next monitor will run live. Closing its window can trigger these actions immediately. Unsaved work may be lost.'
+            $warnings += 'The next monitor will run live. Closing its window can trigger the following failure actions immediately. Unsaved work may be lost.'
             if ($values.LOCK_WORKSTATION) { $warnings += 'Lock the workstation.' }
             if ($values.SCHEDULE_SHUTDOWN) {
                 $delay = if ($values.SHUTDOWN_DELAY_MINUTES) { "after $($values.SHUTDOWN_DELAY_MINUTES) minutes" } else { 'immediately' }
@@ -578,6 +592,7 @@ $refresh.Add_Click({ Update-EventHistory })
 $tabs.Add_SelectedIndexChanged({
     if ($tabs.SelectedTab -eq $history) { Update-EventHistory }
     elseif ($tabs.SelectedTab -eq $response) { Update-AppControls }
+    elseif ($tabs.SelectedTab -eq $recovery) { Update-RecoveryControls }
 })
 $reset.Add_Click({
     if (Confirm-DiscardEdits) {

@@ -115,7 +115,7 @@ try {
     # Generate the history through the real event writer with simulated replies.
     $code = [scriptblock]::Create(($batch -split '(?m)^:embedded_supervisor\r?\n',2)[1])
     foreach ($functionName in 'Initialize-WatchdogWorker','Write-WatchdogEvent','Get-WatchdogCheck',
-        'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse','Exit-WatchdogGate','Assert-WatchdogWorker') {
+        'Invoke-WatchdogCheckStep','Invoke-WatchdogResponse','Invoke-WatchdogRecovery','Exit-WatchdogGate','Assert-WatchdogWorker') {
         $definition = $code.Ast.Find({
             param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName

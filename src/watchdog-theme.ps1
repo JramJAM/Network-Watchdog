@@ -214,7 +214,7 @@ function Update-WindowsAppearance {
             $window.Tag.Fit($window, $theme.Family, $theme.Scale, $null)
         }
         Set-ControlAppearance $window $theme
-        if ($window -eq $form) { Update-AppControls }
+        if ($window -eq $form) { Update-AppControls; Update-RecoveryControls }
     }
 }
 
