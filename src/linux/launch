@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
+set -eu
+umask 077
+app=$(dirname "$(readlink -f -- "$0")")/app
+if [ -x "$app/pwsh/pwsh" ]; then
+    WATCHDOG_PWSH=$app/pwsh/pwsh
+elif ! WATCHDOG_PWSH=$(command -v pwsh); then
+    echo "Install native Linux PowerShell 7.5 or later." >&2
+    exit 1
+fi
+export WATCHDOG_PWSH POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off
+unset WATCHDOG_CHECK_ONLY WATCHDOG_RETRY
+if [ "$#" -gt 1 ]; then exit 2; fi
+case "${1-}" in
+    --check|--check-ui)
+        sandbox=$(mktemp -d)
+        trap 'rm -rf -- "$sandbox"' EXIT
+        export WATCHDOG_CHECK_ONLY=1 HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config"
+        export XDG_DATA_HOME="$sandbox/data" XDG_CACHE_HOME="$sandbox/cache" XDG_STATE_HOME="$sandbox/state"
+        if [ "$1" = --check-ui ]; then
+            /usr/bin/python3 -B "$app/settings.py" --check-ui
+        else
+            "$WATCHDOG_PWSH" -NoLogo -NoProfile -NonInteractive -File "$app/monitor.ps1" -Check
+        fi ;;
+    --monitor|--stop)
+        exec "$WATCHDOG_PWSH" -NoLogo -NoProfile -NonInteractive -File "$app/monitor.ps1" "-${1#--}" ;;
+    ''|--settings) exec /usr/bin/python3 -B "$app/settings.py" ;;
+    *) echo 'Use --settings, --monitor, --stop, --check or --check-ui.' >&2; exit 2 ;;
+esac

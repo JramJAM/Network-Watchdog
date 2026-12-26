@@ -18,6 +18,7 @@ $launcherRevision = Get-ContentFingerprint $launcherBytes
 # filename, product name or marker in an unrelated batch file is insufficient.
 $knownLaunchers = @(
     $launcherRevision
+    'cWdwh3iWMkaI/4TTF8NaStiXkbCqA/D9B1gTMcLRWYw=' # a2889c5
     'Pz+z4u3RROfH76vo6THWHNrmSua+wbxmdiel3s0gZxc=' # 4ecf1b2
     '/rg47tpSWKIY1iVNLL2vtvj3XMDXh3DtZ5OHoAgzQ0k=' # c44329d
     '9Gt6VXmS4bk2wkGiX1RKhlTqzUz+49pwIpbpBGTP33E=' # 4137ebc

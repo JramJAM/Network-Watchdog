@@ -71,6 +71,7 @@ $startupDisabledPath = Join-Path $watchdogDirectory 'startup-disabled.flag'
 $settingsPath = Join-Path $watchdogDirectory 'settings.json'
 $eventPath = Join-Path $watchdogDirectory 'watchdog-events.log'
 $legacyAppsPath = Join-Path $watchdogDirectory 'legacy-apps.json'
+# BEGIN WATCHDOG MODEL
 # BEGIN WATCHDOG DEFAULTS
 $failureRules = [ordered]@{
     Any = 'Any monitored host reaches the threshold'
@@ -121,6 +122,10 @@ function ConvertTo-WatchdogHosts([string]$Text) {
 # END WATCHDOG DEFAULTS
 
 function Test-WatchdogImage($Name) {
+    if ($IsLinux) {
+        return $Name -is [string] -and $Name -notmatch '[/\x00-\x1f]' -and
+            $Name.Trim() -eq $Name -and $Name -match '[^.\s]' -and [Text.Encoding]::UTF8.GetByteCount($Name) -le 255
+    }
     return $Name -is [string] -and $Name.Length -le 255 -and
         $Name.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase) -and
         $Name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -lt 0 -and
@@ -129,7 +134,8 @@ function Test-WatchdogImage($Name) {
 
 function ConvertTo-WatchdogApps($Apps) {
     if ($Apps -isnot [array]) { throw 'The apps to close must be a list.' }
-    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $comparison = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
+    $seen = [Collections.Generic.HashSet[string]]::new($comparison)
     # Old settings stored group IDs. Only a local file can supply the image names.
     if ($Apps.Count -and $Apps[0] -is [string]) {
         $groups = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($legacyAppsPath)) -ErrorAction Stop
@@ -150,9 +156,10 @@ function ConvertTo-WatchdogApps($Apps) {
     }
     foreach ($app in $Apps) {
         if (!(Test-WatchdogImage $app.Image) -or $app.Enabled -isnot [bool]) {
+            if ($IsLinux) { throw 'Enter a single executable file name and a checked or unchecked state.' }
             throw 'Each app needs a valid .exe file name and a checked or unchecked state.'
         }
-        if (!$seen.Add($app.Image)) { throw 'Each .exe file name can appear only once.' }
+        if (!$seen.Add($app.Image)) { throw 'Each executable file name can appear only once.' }
         [ordered]@{ Image = $app.Image; Enabled = $app.Enabled }
     }
 }
@@ -161,7 +168,7 @@ function ConvertTo-WatchdogApps($Apps) {
 # The same data is read from JSON, the editor and the worker's per-round state.
 function ConvertTo-WatchdogRecoveryEntries($Entries, [string]$Kind) {
     if ($Entries -isnot [array]) { throw 'Recovery actions must be lists.' }
-    $comparison = if ($Kind -eq 'App') { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    $comparison = if ($Kind -eq 'App' -and !$IsLinux) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
     $seen = [Collections.Generic.HashSet[string]]::new($comparison)
     foreach ($entry in $Entries) {
         if (($entry -isnot [Collections.IDictionary] -and $entry -isnot [pscustomobject]) -or
@@ -170,7 +177,12 @@ function ConvertTo-WatchdogRecoveryEntries($Entries, [string]$Kind) {
             throw 'Each recovery action needs a single line and a checked or unchecked state.'
         }
         $value = $entry.Value
-        if ($Kind -eq 'App') {
+        if ($Kind -eq 'App' -and $IsLinux) {
+            if ($value -notmatch '^/(?:[^/\x00-\x1f]+/)*[^/\x00-\x1f]+$' -or
+                $value -match '/\.{1,2}(/|$)' -or [Text.Encoding]::UTF8.GetByteCount($value) -gt 4095) {
+                throw 'Choose a full Linux executable path. Use Commands to run for arguments.'
+            }
+        } elseif ($Kind -eq 'App') {
             # Never interpret an app path as a command, shortcut or file association.
             if ($value -notmatch '^[A-Za-z]:\\(?:[^\\/:*?"<>|\x00-\x1f]+\\)*[^\\/:*?"<>|\x00-\x1f]+\.exe$' -or
                 $value -match '[. ]\\' -or $value.Length -gt 32767) {
@@ -236,10 +248,14 @@ function Read-WatchdogSettings {
     $script:legacyAppSelection = $false
     $script:watchdogExtraSettings = [ordered]@{}
     $script:watchdogAppExtras = @{}
+    if ($IsLinux) { $script:watchdogAppExtras = [hashtable]::new([StringComparer]::Ordinal) }
     if (-not [IO.File]::Exists($settingsPath)) { return ConvertTo-WatchdogSettings $watchdogDefaults }
     $json = [IO.File]::ReadAllText($settingsPath, [Text.UTF8Encoding]::new($false, $true))
     if (!$json.TrimStart().StartsWith('{')) { throw 'The settings file must contain a JSON object.' }
-    $document = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+    # Preserve literal commands that look like dates on newer PowerShell versions.
+    $jsonOptions = @{}
+    if ($IsLinux) { $jsonOptions.DateKind = 'String' }
+    $document = ConvertFrom-Json -InputObject $json -ErrorAction Stop @jsonOptions
     if ($document -isnot [pscustomobject]) { throw 'The settings file must contain a JSON object.' }
     $values = [ordered]@{}
     foreach ($property in $document.PSObject.Properties) {
@@ -267,6 +283,8 @@ function Read-WatchdogSettings {
     return $validated
 }
 
+# END WATCHDOG MODEL
+
 # Serialize appends and rotation with the Settings opening cleanup.
 function Enter-WatchdogGate([string]$name, [int]$timeout) {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -292,6 +310,7 @@ function Exit-WatchdogGate($gate) {
     $gate.Dispose()
 }
 
+# BEGIN WATCHDOG EVENTS
 function Write-WatchdogEvent([string]$Message, [string]$ConsoleDetail) {
     $stamp = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm:ss zzz', [Globalization.CultureInfo]::InvariantCulture)
     $line = "$stamp  $Message"
@@ -322,6 +341,8 @@ function Test-WatchdogReply([string]$Name) {
     } catch { return $false }
     finally { $ping.Dispose() }
 }
+
+# END WATCHDOG EVENTS
 
 # BEGIN WATCHDOG PROBES
 function Get-WatchdogCheck($Settings, [hashtable]$Failures, [string[]]$Names, [string[]]$RecoveryHosts) {
@@ -417,12 +438,18 @@ function Invoke-WatchdogResponse($Settings) {
     }
 }
 
+# BEGIN WATCHDOG RECOVERY
 function New-WatchdogRecoveryStartInfo([string]$Kind, [string]$Value) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.UseShellExecute = $false
     if ($Kind -eq 'App') {
         $info.FileName = $Value
         $info.WorkingDirectory = [IO.Path]::GetDirectoryName($Value)
+    } elseif ($IsLinux) {
+        $info.FileName = '/bin/sh'
+        $info.ArgumentList.Add('-c')
+        $info.ArgumentList.Add($Value)
+        $info.WorkingDirectory = $HOME
     } else {
         # cmd /s consumes just the outer quotes. Preserve the user's inner quoting.
         $info.FileName = [IO.Path]::Combine([Environment]::SystemDirectory, 'cmd.exe')
@@ -459,7 +486,8 @@ function Invoke-WatchdogRecovery($Settings) {
             Assert-WatchdogWorker
             try {
                 Start-WatchdogRecoveryAction $kind $entry.Value
-                if ($kind -eq 'Command') { Write-WatchdogEvent "Submitted $label to Command Prompt." }
+                if ($kind -eq 'Command' -and $IsLinux) { Write-WatchdogEvent "Submitted $label to the shell." }
+                elseif ($kind -eq 'Command') { Write-WatchdogEvent "Submitted $label to Command Prompt." }
                 else { Write-WatchdogEvent "Started $label." }
             } catch {
                 # Process exceptions can contain a private path or the command line.
@@ -468,6 +496,8 @@ function Invoke-WatchdogRecovery($Settings) {
         }
     }
 }
+
+# END WATCHDOG RECOVERY
 
 function Invoke-WatchdogCommand([string]$FileName, [string]$Arguments) {
     if ($workerProcess.HasExited) { exit 1 }

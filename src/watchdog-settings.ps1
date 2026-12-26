@@ -14,26 +14,14 @@ try {
     $config = [regex]::Match($source, '(?ms)^# BEGIN WATCHDOG CONFIGURATION\r?\n(.*?)^# END WATCHDOG CONFIGURATION\s*$')
     if (!$config.Success) { throw 'Missing settings definitions.' }
     . ([scriptblock]::Create($config.Groups[1].Value))
+    . (Join-Path $PSScriptRoot 'watchdog-editor.ps1')
     $startupScript = Join-Path $PSScriptRoot 'watchdog-startup.ps1'
-    # Retention is an editor preference, independent of live monitoring actions.
-    $watchdogDefaults.HISTORY_DAYS = 7
-    $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
 } catch {
     if ($MyInvocation.InvocationName -eq '.') { throw }
     [void][Windows.Forms.MessageBox]::Show(
         'Settings could not start. Extract the entire ZIP again and keep both launchers and their supporting files together.',
         "$productName Settings", 'OK', 'Error')
     exit 1
-}
-
-function Get-ContentFingerprint([byte[]]$bytes) {
-    $hash = [Security.Cryptography.SHA256]::Create()
-    try { [Convert]::ToBase64String($hash.ComputeHash($bytes)) }
-    finally { $hash.Dispose() }
-}
-function Get-SettingsRevision {
-    try { Get-ContentFingerprint ([IO.File]::ReadAllBytes($settingsPath)) }
-    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return '' }
 }
 
 . $startupScript
@@ -56,36 +44,6 @@ $savedMode = Get-Content -LiteralPath $appearancePath -Raw -ErrorAction Silently
 $script:preferredMode = "$savedMode".Trim()
 if ($script:preferredMode -notin 'Light', 'Dark' -and !$script:palettes.Contains($script:preferredMode)) {
     $script:preferredMode = 'System'
-}
-
-function Write-SettingsFile([string]$path, [string]$content) {
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
-    $temporary = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    try {
-        [IO.File]::WriteAllText($temporary, $content)
-        if ([IO.File]::ReadAllText($temporary) -cne $content) { throw 'The temporary file could not be verified.' }
-        if ($path -eq $settingsPath) {
-            $revision = Get-SettingsRevision
-            if ($null -eq $editorState.Revision -or $revision -cne $editorState.Revision) {
-                throw [InvalidOperationException]::new('Settings changed or could not be read. Copy any edits you need, then reopen Settings.')
-            }
-            if ($editorState.Recover -and $revision) {
-                $backup = $path + '.recovery-' + [guid]::NewGuid().ToString('N') + '.bak'
-                [IO.File]::Copy($path, $backup)
-                if ((Get-ContentFingerprint ([IO.File]::ReadAllBytes($backup))) -cne $revision) {
-                    throw 'Could not verify the recovery copy.'
-                }
-            }
-            $nextRevision = Get-ContentFingerprint ([IO.File]::ReadAllBytes($temporary))
-        }
-        try { [IO.File]::Move($temporary, $path) }
-        catch [IO.IOException] {
-            if (-not [IO.File]::Exists($path) -or ($path -eq $settingsPath -and
-                (!$revision -or (Get-SettingsRevision) -cne $revision))) { throw }
-            [IO.File]::Replace($temporary, $path, [NullString]::Value)
-        }
-        if ($path -eq $settingsPath) { $editorState.Revision = $nextRevision }
-    } finally { [IO.File]::Delete($temporary) }
 }
 
 $previousDpiContext = [WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
@@ -216,10 +174,10 @@ function Show-WatchdogLicense {
 }
 
 $headerClick = [WatchdogAppearance.HeaderClick]::new($form, { Show-WatchdogLicense })
-$monitor = [Windows.Forms.TabPage]::new('Monitoring')
-$response = [Windows.Forms.TabPage]::new('Failure response')
-$recovery = [Windows.Forms.TabPage]::new('Recovery response')
-$history = [Windows.Forms.TabPage]::new('Event history')
+$monitor = [Windows.Forms.TabPage]::new($editorTabs[0])
+$response = [Windows.Forms.TabPage]::new($editorTabs[1])
+$recovery = [Windows.Forms.TabPage]::new($editorTabs[2])
+$history = [Windows.Forms.TabPage]::new($editorTabs[3])
 foreach ($tab in $monitor, $response, $recovery, $history) {
     $tabs.TabPages.Add($tab)
 }
@@ -264,8 +222,8 @@ $inputs = @{}
 $monitorY = 301
 $responseY = 302
 foreach ($field in $watchdogNumbers) {
-    if ($field.Key -eq 'HISTORY_DAYS') { continue }
-    if ($field.Key -in 'COUNTDOWN_INTERVAL', 'SHUTDOWN_DELAY_MINUTES') {
+    if ($field.Page -eq 3) { continue }
+    if ($field.Page -eq 1) {
         $page = $response
         $y = $responseY
         $responseY += 40
@@ -289,14 +247,14 @@ foreach ($field in $watchdogNumbers) {
 }
 
 Add-Section $response 'Actions' 12 16
-$dryRun = Add-CheckBox $response 'Dry run' 12 55
+$dryRun = Add-CheckBox $response $editorLabels.DRY_RUN 12 55
 $null = Add-Label $response 'Log failure and recovery actions without performing them.' 32 86 420 42
 $null = Add-Label $response 'These actions apply when a host check triggers a response or the monitor closes unexpectedly.' 12 133 440 50
-$lock = Add-CheckBox $response 'Lock the workstation' 12 190
-$shutdown = Add-CheckBox $response 'Schedule a forced shutdown' 12 226
+$lock = Add-CheckBox $response $editorLabels.LOCK_WORKSTATION 12 190
+$shutdown = Add-CheckBox $response $editorLabels.SCHEDULE_SHUTDOWN 12 226
 Add-Section $response 'Shutdown timing' 12 263
 $null = Add-Label $response 'In live mode, a delay of 0 minutes shuts down Windows immediately. Unsaved work may be lost.' 12 392 440 60
-Add-Section $response 'Apps to force-close' 492 16
+Add-Section $response $editorActions[0].Label 492 16
 $null = Add-Label $response 'Force-close checked apps (all matching instances)' 492 57 440 25
 $appList = [Windows.Forms.ListView]@{
     Location = [Drawing.Point]::new(492, 90)
@@ -372,11 +330,7 @@ function Update-RuleControls {
     $required = $ruleBox.SelectedIndex -eq [Array]::IndexOf($ruleKeys, 'Required')
     $requiredBox.Enabled = $required
     $requiredLabel.Enabled = $required
-    $ruleHint.Text = if ($required) {
-        'All required hosts must reply in one round to clear a failure.'
-    } else {
-        'All monitored hosts must reply in one round to clear a failure.'
-    }
+    $ruleHint.Text = $ruleHints[$ruleKeys[$ruleBox.SelectedIndex]]
 }
 function Update-ShutdownControls {
     $inputs.COUNTDOWN_INTERVAL.Enabled = $shutdown.Checked
@@ -592,36 +546,9 @@ function Get-FormValues {
     foreach ($field in $watchdogNumbers) { $values[$field.Key] = $inputs[$field.Key].Value }
     return $values
 }
-function Merge-AdditionalFields($values, $additional) {
-    if ($null -eq $additional) { return }
-    foreach ($field in $additional.GetEnumerator()) {
-        if (!$values.Contains($field.Key)) { $values[$field.Key] = $field.Value }
-    }
-}
 function Confirm-SettingsChange($values) {
-    $warnings = @()
-    if ($editorState.Recover) {
-        $warnings += 'The original settings will be copied to a private recovery file before replacement. Check your hosts and apps first.'
-    }
-    if (!$values.DRY_RUN) {
-        $openCount = @($values.RECOVERY_APPS | Where-Object Enabled).Count
-        $commandCount = @($values.RECOVERY_COMMANDS | Where-Object Enabled).Count
-        if ($openCount -or $commandCount) {
-            $warnings += "Recovery response will run once all hosts reply after an outage. Apps to open: $openCount. Commands to run: $commandCount. Apply only actions you trust."
-        }
-        $images = @($values.CLOSE_APPS | Where-Object Enabled | ForEach-Object Image)
-        if ($values.LOCK_WORKSTATION -or $values.SCHEDULE_SHUTDOWN -or $images.Count) {
-            $warnings += 'The next monitor will run live. Closing its window can trigger the following failure actions immediately. Unsaved work may be lost.'
-            if ($values.LOCK_WORKSTATION) { $warnings += 'Lock the workstation.' }
-            if ($values.SCHEDULE_SHUTDOWN) {
-                $delay = if ($values.SHUTDOWN_DELAY_MINUTES) { "after $($values.SHUTDOWN_DELAY_MINUTES) minutes" } else { 'immediately' }
-                $warnings += "Force shutdown $delay. At startup the monitor can also cancel a pending Windows shutdown."
-            }
-            if ($images.Count) { $warnings += "Force-close every matching instance of " + ($images -join ', ') }
-        }
-    }
+    $warnings = @(Get-WatchdogWarnings $values)
     if (!$warnings.Count) { return $true }
-    $warnings += 'Apply saves these settings and installs Watchdog for your next Windows sign-in. Current monitoring continues unchanged.'
     return Show-SettingsNotice 'Review before applying' ($warnings -join [Environment]::NewLine) 'Apply settings'
 }
 function Confirm-DiscardEdits {

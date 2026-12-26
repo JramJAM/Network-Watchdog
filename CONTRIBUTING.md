@@ -22,11 +22,40 @@ can trigger real actions. Older copies can also change Startup and ignore
 powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\tests\Launch.ps1
 ```
 
-Run [all Windows checks](tests/README.md) before submitting changes.
-The application targets Windows only. The repository also has a privacy
-guard for contributors who use Git on Linux. For changes to that guard,
+Run [the Windows and Linux checks](tests/README.md) before submitting changes.
+The repository also has a privacy guard for contributors who use Git on
+Linux. For changes to that guard,
 run `python3 -I -B tests/test_linux_privacy.py -v`
 with Git and Python 3 on Linux or WSL.
+
+## Shared code and Linux builds
+
+The Windows Startup launcher must remain self-contained. Its marked MODEL,
+EVENTS, PROBES, RECOVERY and MONITOR sections are the source of the Linux
+engine. Edit those sections once. The Linux build extracts the same functions
+into `app/engine.ps1`. Linux runs them in native PowerShell, with one process
+holding the validated launch snapshot. The Windows CMD worker, its console
+interruption handling and its shutdown cancellation stay on Windows.
+
+Both Settings front ends use `src/watchdog-editor.ps1` for the page and
+control definitions, validation warnings and safe profile writes. They
+share the event history class, theme library and monitor settings model.
+The Linux GTK controls communicate through private process pipes.
+Linux startup, session and process integrations are under `src/linux/`.
+See [Linux runtime notes](docs/Linux.md) for desktop requirements.
+
+Use Linux or WSL 2 and Python 3.12 or newer to stage the launcher and
+its lowercase `app/` directory. Choose a new destination for each build.
+
+```sh
+python3 -I -B tools/build_linux.py --output dist/linux
+```
+
+The default build uses a native `pwsh` on PATH. To include the runtime,
+pass `--runtime` with the official PowerShell 7.7.1 linux-x64 tar.gz from
+the PowerShell project. The builder checks its SHA-256 before extraction.
+Use `--archive` with a fresh tar.gz path to retain executable permissions
+when copying the application between machines.
 
 ## Apply and Windows Startup
 

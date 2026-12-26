@@ -167,8 +167,8 @@ function Initialize-RecoveryPage {
     $dryRun.Add_CheckedChanged({ $recoveryDryRun.Checked = $dryRun.Checked })
     $null = Add-Label $recovery 'After a confirmed outage, checked actions run once when every monitored host replies in the same round. Dry run only logs the actions.' 12 56 920 48
     Add-Rule $recovery 472 108 1 354
-    $recoveryApps = New-RecoveryList 'Apps to open' 'Choose one or more .exe files. Uncheck an app to keep it in the list without opening it.' 12
-    $recoveryCommands = New-RecoveryList 'Commands to run' 'Add trusted Command Prompt commands, one per entry. Commands are saved as plain text.' 492
+    $recoveryApps = New-RecoveryList $editorActions[1].Label 'Choose one or more .exe files. Uncheck an app to keep it in the list without opening it.' 12
+    $recoveryCommands = New-RecoveryList $editorActions[2].Label 'Add trusted Command Prompt commands, one per entry. Commands are saved as plain text.' 492
     $addRecoveryApp = Add-Button $recovery 'Add apps...' 12 421 160
     $editRecoveryApp = Add-Button $recovery 'Edit...' 182 421 130
     $removeRecoveryApp = Add-Button $recovery 'Remove' 322 421 130

@@ -48,6 +48,31 @@ pointing to the extracted `JAM Network Watchdog` folder. See
 [release checks](../docs/Releases.md) for the previous-version upgrade test
 and reviewed-commit build.
 
+## Linux and native Wayland
+
+Use a fresh Linux stage or an extracted tar.gz built as described in
+[the contributor guide](../CONTRIBUTING.md). With a system installation
+of Linux PowerShell, run the following from the repository root. If using
+the bundled runtime, put the staged `app/pwsh` directory first on PATH.
+
+```sh
+folder="$PWD/dist/linux/JAM Network Watchdog"
+app="$folder/app"
+export PATH="$app/pwsh:$PATH" POWERSHELL_TELEMETRY_OPTOUT=1
+pwsh -NoProfile -NonInteractive -File tests/Core.ps1
+pwsh -NoProfile -NonInteractive -File tests/Linux.ps1 -App "$app"
+python3 -I -B tests/test_linux.py "$app" -v
+GDK_BACKEND=wayland python3 -I -B tests/test_gtk.py -v
+"$folder/JAM Network Watchdog" --check
+GDK_BACKEND=wayland "$folder/JAM Network Watchdog" --check-ui
+```
+
+The Linux integration checks isolate the profile and XDG desktop startup,
+use loopback and replace destructive operations with test doubles. Never
+use `--monitor` or `--stop` as a development test. Check that the mapped
+GTK display reports `GdkWaylandDisplay`. An X11 result exercises a different
+backend. Neither result verifies a real login, lock or power operation.
+
 ## Refresh the manual screenshots
 
 Use an empty output directory outside the checkout. Set `$outputFolder`

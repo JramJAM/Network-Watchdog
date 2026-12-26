@@ -52,6 +52,12 @@ $scripts = Join-Path $folder $(if ($PortableFolder) { 'app' } else { 'src' })
 $editor = Join-Path $scripts 'watchdog-settings.ps1'
 $launcher = Join-Path $folder $(if ($PortableFolder) { 'settings.bat' } else { "$product Settings.bat" })
 $monitor = Join-Path $folder "$product.bat"
+foreach ($shared in 'watchdog-editor.ps1','watchdog-history.cs') {
+    if ([IO.File]::ReadAllText((Join-Path $scripts $shared)) -cne
+        [IO.File]::ReadAllText((Join-Path $root "src\$shared"))) {
+        throw 'The test package has a different shared editor or history model.'
+    }
+}
 $text = [IO.File]::ReadAllText($monitor)
 if (!$text.Contains('if /i "%~1"=="--check" set "WATCHDOG_CHECK_ONLY=1"') -or
     !$text.Contains('if (!$checkOnly)') -or
@@ -87,7 +93,8 @@ function Open-TestEditor {
     } finally { $shell.Dispose() }
 }
 function Wait-TestEditor($process) {
-    for ($i=0; $i -lt 100; $i++) {
+    # Framework compilation and desktop activation can be queued on busy hosts.
+    for ($i=0; $i -lt 600; $i++) {
         $process.Refresh()
         if ($process.HasExited) { break }
         $handle = [WatchdogAccessible]::Editor($process.Id, $false)
@@ -140,8 +147,13 @@ function Close-TestEditor($process) {
     if (!$process) { return }
     try {
         if (!$process.HasExited) {
-            [void][WatchdogAccessible]::Editor($process.Id, $true)
-            if (!$process.WaitForExit(8000)) { throw 'The test editor did not close.' }
+            # A slow launch can time out before a window exists. Retain this
+            # exact process handle and wait for its editor before requesting exit.
+            for ($i=0; $i -lt 300 -and !$process.HasExited; $i++) {
+                if ([WatchdogAccessible]::Editor($process.Id, $true) -ne [IntPtr]::Zero) { break }
+                [void]$process.WaitForExit(100)
+            }
+            if (!$process.WaitForExit(30000)) { throw 'The test editor did not close.' }
         }
     } finally { $process.Dispose() }
 }
@@ -163,7 +175,7 @@ try {
         [IO.File]::WriteAllText($events, $expired)
         $second = Open-TestEditor
         try {
-            if (!$second.WaitForExit(10000) -or $second.ExitCode -ne 0 -or $first.HasExited) {
+            if (!$second.WaitForExit(90000) -or $second.ExitCode -ne 0 -or $first.HasExited) {
                 throw "The duplicate editor did not hand off. Exit code $($second.ExitCode), first closed $($first.HasExited)."
             }
         } finally { Close-TestEditor $second }

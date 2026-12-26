@@ -30,6 +30,8 @@ if (Test-Path -LiteralPath $target) { throw 'The destination already exists. Cho
 $files = [ordered]@{
     "$product.bat" = "$product.bat"
     "$product Settings.bat" = 'settings.bat'
+    'src/watchdog-editor.ps1' = 'app/watchdog-editor.ps1'
+    'src/watchdog-history.cs' = 'app/watchdog-history.cs'
     'src/watchdog-settings.ps1' = 'app/watchdog-settings.ps1'
     'src/watchdog-recovery.ps1' = 'app/watchdog-recovery.ps1'
     'src/watchdog-startup.ps1' = 'app/watchdog-startup.ps1'
