@@ -156,6 +156,8 @@ class EditorTests(unittest.TestCase):
 
     def test_resizing(self):
         window = self.window
+        self.assertGreaterEqual(window.startup.get_width_chars(), 12)
+        self.assertGreaterEqual(window.status.get_width_chars(), 12)
         corner = find(window, Gtk.EventBox)
         self.assertEqual((corner.get_allocated_width(), corner.get_allocated_height()), (8, 8))
         position = corner.translate_coordinates(window.get_child(), 0, 0)

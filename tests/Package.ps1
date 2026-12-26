@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem, System.Drawing
 $build = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\Build-Portable.ps1'
 $product = 'JAM Network Watchdog'
+$release20261224 = 'ba9b5b8790e8220ffa9778691a8440818770e0542e5f8537dd83fde702f397a2'
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $name = 'JAM-Watchdog-package-' + [guid]::NewGuid().ToString('N')
 $sandbox = Join-Path $temp $name
@@ -34,7 +35,7 @@ function Write-PreviousProfile {
     $copy = Join-Path $sandbox 'previous.zip'
     Copy-Item -LiteralPath $PreviousZip -Destination $copy
     $checksum = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
-    if ($checksum -notin $original, $release20261219, $release20261221) { throw 'Unrecognized previous Watchdog ZIP.' }
+    if ($checksum -notin $original, $release20261219, $release20261221, $release20261224) { throw 'Unrecognized previous Watchdog ZIP.' }
     $usesAppFolder = $checksum -ne $original
     [IO.Compression.ZipFile]::ExtractToDirectory($copy, $old)
     if ($usesAppFolder) { $old = Join-Path $old $product }
@@ -72,6 +73,9 @@ function Write-PreviousProfile {
     $values.LOCK_WORKSTATION = $false
     $values.SCHEDULE_SHUTDOWN = $false
     $values.CLOSE_APPS = @(@{ Image = "Sample $([char]0x03A9).exe"; Enabled = $false })
+    if ($checksum -eq $release20261224) {
+        $values.RECOVERY_COMMANDS = @(@{ Value = 'echo Sample'; Enabled = $false })
+    }
     if ($usesAppFolder) {
         $watchdogDefaults.HISTORY_DAYS = 7
         $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
@@ -144,7 +148,7 @@ try {
     if ($ReviewedCommit) { $options.ReviewedCommit = $ReviewedCommit } else { $options.TestWorkingTree = $true }
     $result = & $build @options
     $date = [DateTime]::Today.ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture)
-    if ((Split-Path -Leaf $result.Path) -cne "$product-$date.zip") { throw 'Incorrect ZIP filename.' }
+    if ((Split-Path -Leaf $result.Path) -cne "$product-Windows-$date.zip") { throw 'Incorrect ZIP filename.' }
     $blocked = $false
     try { & $build @options } catch { $blocked = $_.Exception.Message -like 'The destination already exists*' }
     if (!$blocked -or (Get-FileHash -LiteralPath $result.Path).Hash -ne $result.SHA256) {
@@ -193,7 +197,11 @@ try {
         $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
         $loaded = Read-WatchdogSettings
         $expectedDays = if (Test-Path -LiteralPath (Join-Path $sandbox "previous/$product/app/watchdog-settings.ps1")) { 3 } else { 7 }
-        if ($loaded.RECOVERY_APPS.Count -or $loaded.RECOVERY_COMMANDS.Count) { throw 'Unexpected recovery actions.' }
+        if ($loaded.RECOVERY_APPS.Count) { throw 'Unexpected recovery apps.' }
+        if ((Get-FileHash -LiteralPath $PreviousZip).Hash -eq $release20261224) {
+            if ($loaded.RECOVERY_COMMANDS.Count -ne 1 -or $loaded.RECOVERY_COMMANDS[0].Enabled -or
+                $loaded.RECOVERY_COMMANDS[0].Value -cne 'echo Sample') { throw 'Previous recovery command changed.' }
+        } elseif ($loaded.RECOVERY_COMMANDS.Count) { throw 'Unexpected recovery commands.' }
         if ($loaded.HISTORY_DAYS -ne $expectedDays) { throw 'Unexpected retention period.' }
         if (!$loaded.DRY_RUN -or $loaded.TARGETS -ne '127.0.0.1 localhost' -or $loaded.FAILURE_RULE -ne 'Required' -or
             $loaded.REQUIRED_HOSTS -ne 'localhost' -or $loaded.MAX_FAILS -ne 7 -or $loaded.LOCK_WORKSTATION -or
@@ -204,7 +212,7 @@ try {
         }
         'PASS: verified prior ZIP, previous settings writer, moved reader and preserved files.'
     }
-    "PASS: $product-$date.zip, exact layout, images, defaults, collision protection. SHA256 $($result.SHA256)"
+    "PASS: $product-Windows-$date.zip, exact layout, images, defaults, collision protection. SHA256 $($result.SHA256)"
 } finally {
     $env:LOCALAPPDATA = $savedLocal
     if (Test-Path -LiteralPath $sandbox) {

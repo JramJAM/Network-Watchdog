@@ -22,7 +22,7 @@ if (!$PSBoundParameters.ContainsKey('OutputDirectory')) {
 }
 $output = Get-Item -LiteralPath $OutputDirectory -Force
 if ($output -isnot [IO.DirectoryInfo]) { throw 'Choose an existing output directory.' }
-$leaf = if ($StageOnly) { $product } else { "$product-$date.zip" }
+$leaf = if ($StageOnly) { $product } else { "$product-Windows-$date.zip" }
 $target = Join-Path $output.FullName $leaf
 if (Test-Path -LiteralPath $target) { throw 'The destination already exists. Choose another directory.' }
 

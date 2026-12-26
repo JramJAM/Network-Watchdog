@@ -93,6 +93,10 @@ class Settings(Gtk.ApplicationWindow):
                                      'Remove automatic startup without saving edits or stopping the monitor')
         self.startup = label()
         self.startup.set_hexpand(True)
+        # Give wrapping labels a useful width before the first configure.
+        # Otherwise GTK can request a footer hundreds of pixels tall.
+        for message in (self.startup, self.status):
+            message.set_width_chars(18)
         body.add(row(self.startup, self.disable_button))
         body.add(Gtk.Separator())
         body.add(row(self.reset_button, self.status, self.apply_button, button('Close', self.close)))

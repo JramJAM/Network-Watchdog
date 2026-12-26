@@ -1,10 +1,10 @@
 # JAM Network Watchdog on Linux
 
-## Running the development build
+## Running the Linux application
 
 Use a regular desktop account. Open **JAM Network Watchdog** to edit
 Settings. The launcher needs Python 3 with PyGObject and GTK 3, Linux
-PowerShell 7.5 or later (included in the x64 runtime build) and permission
+PowerShell 7.5 or later (included in the x64 download) and permission
 to ping. Install iputils-ping when needed. Wayland and X11 use the same
 GTK interface. Desktop startup requires an XDG autostart implementation.
 

@@ -53,6 +53,13 @@ def build(destination, runtime, archive):
             shutil.copyfile(ROOT / 'src' / source, app / source)
         shutil.copyfile(ROOT / 'LICENSE', app / 'LICENSE')
         shutil.copyfile(ROOT / 'docs/Linux.md', app / 'Linux.md')
+        shutil.copyfile(ROOT / 'README.md', app / 'README.md')
+        manual = (app / 'README.md').read_text(encoding='utf-8')
+        (app / 'docs/screenshots').mkdir(parents=True)
+        for image in re.findall(r'!\[[^\]]*\]\(([^)]+)\)', manual):
+            if not re.fullmatch(r'docs/screenshots/[A-Za-z0-9_-]+\.png', image):
+                raise ValueError('Unexpected manual image path')
+            shutil.copyfile(ROOT / image, app / image)
         (app / 'engine.ps1').write_text(engine(), encoding='utf-8')
         shutil.copyfile(linux / 'launch', stage / PRODUCT)
         (stage / PRODUCT).chmod(0o755)

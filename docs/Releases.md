@@ -4,8 +4,9 @@ Work at the root of the verified `JramJAM/Network-Watchdog` checkout on
 `main`. Follow [the project instructions](../AGENTS.md). Packaging is local
 and needs Windows 11, Windows PowerShell 5.1, the built-in .NET Framework
 and Git for Windows (tested with 2.56.1). The app uses the Windows PowerShell
-compiler for its Windows Forms helper at startup. There is no separate
-compilation step or third-party runtime to bundle.
+compiler for its Windows Forms helper at startup. Build the Linux archive
+in WSL 2 from the same reviewed commit with the verified Linux PowerShell
+runtime. See [the Linux guide](Linux.md) for desktop prerequisites.
 
 For local development, see [the contributor guide](../CONTRIBUTING.md).
 The builder defaults to `dist/packages/` for a ZIP or `dist/windows/` with
@@ -31,11 +32,11 @@ The test verifies the archive checksum before loading its settings writer,
 saves an isolated profile, then checks the new reader and the saved files.
 For later releases also test an upgrade from the latest distinct published
 Windows ZIP. Check its layout and checksum before adapting the fixture.
-The test also accepts the verified 20261219 and 20261221 Windows ZIPs.
-It checks saved history retention for both and imports the collection bundled
-with the 20261219 version.
+The test also accepts the verified 20261219, 20261221 and 20261224 Windows
+ZIPs. It checks saved history retention, imports the collection bundled
+with the 20261219 version and checks a disabled recovery command from 20261224.
 
-Publish only the Windows ZIP. For each requested release, review the public
+Publish both packages together. For each requested release, review the public
 manual and screenshots before choosing the reviewed commit. Explain how to
 extract the entire ZIP into a new folder and point Settings shortcuts to the new
 `JAM Network Watchdog\settings.bat`. Keep the old folder until the user has
@@ -61,7 +62,7 @@ original file. Closing a running monitor window can trigger live actions.
    ```
 
 3. Record the SHA-256 digest. Inspect the ZIP and the extracted files, including
-   hidden entries. The ZIP is named `JAM Network Watchdog-YYYYMMDD.zip` using
+   hidden entries. The ZIP is named `JAM Network Watchdog-Windows-YYYYMMDD.zip` using
    the local date. Its sole directory, `JAM Network Watchdog/`, has exactly
    three entries with this case, `JAM Network Watchdog.bat`, `settings.bat`
    and `app/`. Verify that `settings.bat` matches the reviewed
@@ -78,6 +79,16 @@ original file. Closing a running monitor window can trigger live actions.
    that the candidate supports it. Older monitors can start real monitoring
    even with an unrecognized argument. Never run a live monitor during tests.
    Keep personal settings and any Startup copies untouched.
+5. Export the reviewed tree with Git and unpack it in a fresh WSL 2 directory.
+   From that export, use `python3 -I -B tools/build_linux.py --runtime "$runtime" --output "$stage" --archive "$archive"`.
+   Supply the official x64 PowerShell archive pinned in the builder, a new
+   staging path and a new `JAM Network Watchdog-Linux-YYYYMMDD.tar.gz` path.
+   Verify the digest and compare a fresh extraction against the stage.
+   Check the executable launcher beside lowercase `app/`, executable
+   `app/pwsh/pwsh`, runtime notices, manual, images and license. Run the
+   Linux checks on the extracted app under native Wayland and X11.
+   Use a disposable profile to verify an upgrade from the last Linux
+   archive, including both old log files as described in the manual.
 
 ## Publication and recovery
 
@@ -102,6 +113,6 @@ the exact downloadable filename, prerequisites, extraction instructions and
 the paths to `app/README.md` and `app/LICENSE`. Link to the source tree at the exact
 release tag and verify that both GitHub source archives include the license.
 Check the public URL, title, tag target, notes,
-asset name and uploaded digest against the tested ZIP. Confirm that unrelated
+asset names and downloaded digests against both tested packages. Confirm that unrelated
 assets are intact. Clean up temporary downloads and staging areas and verify
 cleanup after successful publication or recovery.
