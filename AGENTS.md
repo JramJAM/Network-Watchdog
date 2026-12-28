@@ -37,8 +37,16 @@ read-only review, skip all synchronization and Git changes.
   even in tests. Review for values from other machines. Only add screenshots
   after visual and metadata inspection. Pin each reviewed relative path and
   `git hash-object` ID in the privacy hook, retaining historical pairs.
-- Build, test and distribute the application for Windows only.
-  Watchdog has an approved exception to the two-item portable layout.
+- Support Windows and Linux from the same reviewed commit.
+  Prefer GitHub Actions for routine Linux builds, tests and packaging
+  only when the repository is verified public and the entire job is
+  verified free on standard GitHub-hosted runners. Never run jobs for
+  private, internal or unknown visibility. Exclude potentially billable
+  features and storage.
+  Run targeted local checks for changes and any coverage missing from CI.
+  Use local Linux or WSL 2 when eligible automation is unavailable or a
+  desktop check needs it. Avoid repeating successful automated checks.
+- The Windows package has an approved exception to the two-item portable layout.
   Both the staged folder and the extracted ZIP must have exactly three
   entries at the application root, `JAM Network Watchdog.bat`, `settings.bat`
   and `app/`. Preserve that exact case. Keep `JAM Network Watchdog Settings.bat`

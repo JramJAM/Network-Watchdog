@@ -1,12 +1,17 @@
 # Preparing a JAM Network Watchdog release
 
 Work at the root of the verified `JramJAM/Network-Watchdog` checkout on
-`main`. Follow [the project instructions](../AGENTS.md). Packaging is local
-and needs Windows 11, Windows PowerShell 5.1, the built-in .NET Framework
-and Git for Windows (tested with 2.56.1). The app uses the Windows PowerShell
-compiler for its Windows Forms helper at startup. Build the Linux archive
-in WSL 2 from the same reviewed commit with the verified Linux PowerShell
-runtime. See [the Linux guide](Linux.md) for desktop prerequisites.
+`main`. Follow [the project instructions](../AGENTS.md) for GitHub Actions
+eligibility. Only push a release tag on an explicit release request. Use
+the tag-triggered workflow when it can build, verify and publish both
+packages at no cost. Otherwise publish from Windows, building the Linux
+archive in WSL 2 or a local Linux VM. Both packages must use the same
+reviewed commit and pass the checks below before publication.
+
+Local Windows packaging needs Windows 11, Windows PowerShell 5.1, the
+built-in .NET Framework and Git for Windows (tested with 2.56.1). The app
+uses the Windows PowerShell compiler for its Windows Forms helper at
+startup. See [the Linux guide](Linux.md) for desktop prerequisites.
 
 For local development, see [the contributor guide](../CONTRIBUTING.md).
 The builder defaults to `dist/packages/` for a ZIP or `dist/windows/` with
@@ -79,7 +84,8 @@ original file. Closing a running monitor window can trigger live actions.
    that the candidate supports it. Older monitors can start real monitoring
    even with an unrecognized argument. Never run a live monitor during tests.
    Keep personal settings and any Startup copies untouched.
-5. Export the reviewed tree with Git and unpack it in a fresh WSL 2 directory.
+5. Export the reviewed tree with Git and unpack it in a fresh Linux directory
+   on the eligible runner or in the local fallback environment.
    From that export, use `python3 -I -B tools/build_linux.py --runtime "$runtime" --output "$stage" --archive "$archive"`.
    Supply the official x64 PowerShell archive pinned in the builder, a new
    staging path and a new `JAM Network Watchdog-Linux-YYYYMMDD.tar.gz` path.
