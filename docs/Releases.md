@@ -96,6 +96,32 @@ original file. Closing a running monitor window can trigger live actions.
    Use a disposable profile to verify an upgrade from the last Linux
    archive, including both old log files as described in the manual.
 
+## GitHub Actions
+
+CI runs on main pushes, pull requests to main and a weekly schedule. For a
+development build, choose **Actions → CI → Run workflow**. The logs show
+package hashes. Packages stay on the temporary runners. Use the local build
+steps above for a development copy. Dependabot reviews action pins weekly.
+Review scheduled warnings for new PowerShell or actionlint releases and
+update the download URL and verified checksum together.
+
+Only this public repository can start jobs. Each job requires the repository
+ID, name, public visibility and explicit false private flag. Missing metadata
+skips execution. Use standard hosted runners only, without Actions artifacts
+or caches. If visibility changes, cancel pending runs before the change and
+avoid rerunning old events with stale payloads.
+
+For an explicitly authorized new release, wait for green CI on the reviewed
+main tip and complete the manual checks above before pushing the owner's
+new eight-digit date tag. The Release workflow tests Windows, stages its ZIP
+in a draft, then tests Linux and verifies both downloads before publication.
+It verifies the published downloads again. A failed job may leave a draft
+or a published release needing inspection. Never retry blindly. Existing
+dates, same-day replacements and recovery use the procedure below.
+The automated upgrade fixtures are pinned to the verified Windows 20261224
+and Linux 20261226 packages. Review and refresh these fixtures when the
+profile format changes and check the most recent upgrade separately.
+
 ## Publication and recovery
 
 Publication needs an explicit release request. Use the same local

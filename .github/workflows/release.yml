@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
+name: Release
+on:
+  push:
+    tags: ['[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]']
+concurrency: watchdog-publication
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'JramJAM/Network-Watchdog' && github.repository_id == '1493947919' && github.event.repository.visibility == 'public' && toJSON(github.event.repository.private) == 'false' && github.event.created && !github.event.deleted && github.actor == 'JramJAM'
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: write
+    with:
+      publish: true

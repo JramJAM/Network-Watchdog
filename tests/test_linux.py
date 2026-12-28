@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 JramJAM
 # SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 """Integration checks against a staged/extracted Linux build in a disposable XDG root."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -45,6 +46,31 @@ class Linux(unittest.TestCase):
         model = bridge.request('open')
         self.assertTrue(self.profile.is_dir())
         return bridge.request, model
+
+    @unittest.skipUnless(os.getenv('WATCHDOG_PRIOR_APP'), 'Needs the verified historical Linux package')
+    def test_upgrade(self):
+        prior = Path(os.environ['WATCHDOG_PRIOR_APP'])
+        with patch('bridge.APP', prior), patch.dict(os.environ, WATCHDOG_PWSH=str(prior / 'pwsh/pwsh')):
+            old = Bridge()
+            try:
+                values = dict(old.request('open')['values'], HISTORY_DAYS=4, DRY_RUN=True)
+                self.assertFalse(old.request('validate', values=values)['warnings'])
+                old.request('apply', values=values)
+            finally:
+                old.close()
+        before = self.settings.read_bytes()
+        legacy = self.root / 'data' / 'NetworkWatchdog'
+        legacy.mkdir(parents=True, exist_ok=True)
+        for name in ('watchdog-events.log', 'watchdog-events.log.1'):
+            stamp = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S +00:00')
+            (legacy / name).write_text(stamp + '  Sample ' + name + '\n')
+            self.assertFalse((self.profile / name).exists())
+            shutil.copyfile(legacy / name, self.profile / name)
+        _, model = self.open()
+        self.assertEqual(model['values']['HISTORY_DAYS'], 4)
+        self.assertTrue(model['values']['DRY_RUN'])
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertEqual(len(model['events']), 2)
 
     def test_profile_startup_and_reopen(self):
         request, model = self.open()

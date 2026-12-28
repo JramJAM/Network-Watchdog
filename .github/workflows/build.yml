@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 JramJAM
+# SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
+name: Portable packages
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+
+jobs:
+  windows:
+    if: github.repository == 'JramJAM/Network-Watchdog' && github.repository_id == '1493947919' && github.event.repository.visibility == 'public' && toJSON(github.event.repository.private) == 'false'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    outputs:
+      draft: ${{ steps.stage.outputs.draft }}
+      digest: ${{ steps.stage.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Windows and test the extracted ZIP
+        shell: powershell
+        run: ./tools/ci-windows.ps1
+      - name: Stage verified Windows download
+        id: stage
+        if: inputs.publish && github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I tools/release.py stage
+
+  linux:
+    needs: windows
+    if: >-
+      !cancelled() && github.repository == 'JramJAM/Network-Watchdog' && github.repository_id == '1493947919' && github.event.repository.visibility == 'public' && toJSON(github.event.repository.private) == 'false' &&
+      (!inputs.publish || needs.windows.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: '1'
+      POWERSHELL_UPDATECHECK: 'Off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-3.0 xvfb xauth weston iputils-ping
+      - name: Check workflows, privacy and extracted Linux package
+        run: bash tools/ci-linux.sh
+      - name: Verify both downloads and publish
+        if: inputs.publish && github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ needs.windows.outputs.draft }}
+          WINDOWS_SHA256: ${{ needs.windows.outputs.digest }}
+        run: python3 -I tools/release.py publish

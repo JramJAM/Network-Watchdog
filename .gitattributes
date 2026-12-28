@@ -13,3 +13,6 @@ tests/*.py text eol=lf
 src/linux/*.py text eol=lf
 src/linux/launch text eol=lf
 tools/build_linux.py text eol=lf
+tools/ci-linux.sh text eol=lf
+tools/release.py text eol=lf
+.github/**/*.yml text eol=lf
