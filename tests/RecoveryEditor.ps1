@@ -171,6 +171,8 @@ try {
     [IO.File]::Delete((Join-Path $testStartup 'JAM Network Watchdog.bat'))
     if ([IO.Directory]::Exists($testStartup)) { [IO.Directory]::Delete($testStartup) }
     [IO.File]::Delete($fixture)
+    [IO.File]::Delete((Join-Path $directory 'color-themes-v1.local.json'))
+    [IO.File]::Delete((Join-Path $directory 'appearance-v1.local.txt'))
     if ([IO.Directory]::Exists($directory)) { [IO.Directory]::Delete($directory) }
     if ([IO.Directory]::Exists($sandbox)) { [IO.Directory]::Delete($sandbox) }
 }
