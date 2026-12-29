@@ -17,7 +17,26 @@ function Get-WindowsAppearance([bool]$contrast = [Windows.Forms.SystemInformatio
     $windowsDark = $foreground.GetBrightness() -gt $background.GetBrightness()
     $palette = $script:palettes[$script:preferredMode]
     if (!$contrast -and $palette) {
-        $roles = $palette.Roles
+        $roles = $palette.Roles.Clone()
+        foreach ($pair in @(
+            'primaryText appBackground','secondaryText appBackground','linkText appBackground',
+            'disabledText surface','inputText inputBackground','navigationText navigationBackground',
+            'onPrimaryAction primaryAction','onPrimaryHover primaryHover','onPrimaryPressed primaryPressed',
+            'onSecondaryAction secondaryAction','selectedForeground selectedBackground'
+        )) {
+            $role,$fill = $pair.Split(' ')
+            $roles[$role] = [WatchdogAppearance.NativeTheme]::Ink($roles[$fill],$roles[$role],$palette.Swatches,4.5)
+        }
+        if ([WatchdogAppearance.NativeTheme]::Contrast($roles.surface,$roles.primaryText) -lt 4.5 -or
+            [WatchdogAppearance.NativeTheme]::Contrast($roles.surface,$roles.secondaryText) -lt 4.5) {
+            $roles.surface = $roles.appBackground
+        }
+        $roles.disabledText = [WatchdogAppearance.NativeTheme]::Ink($roles.surface,$roles.disabledText,$palette.Swatches,4.5)
+        $roles.focusIndicator = [WatchdogAppearance.NativeTheme]::Ink($roles.appBackground,$roles.focusIndicator,$palette.Swatches,3)
+        $roles.controlBorder = [WatchdogAppearance.NativeTheme]::Ink($roles.appBackground,$roles.controlBorder,$palette.Swatches,1.1)
+        $roles.hoverText = [WatchdogAppearance.NativeTheme]::Ink($roles.alternateSurface,$roles.primaryText,$palette.Swatches,4.5)
+        $roles.actionFocus = [WatchdogAppearance.NativeTheme]::Ink($roles.secondaryAction,$roles.focusIndicator,$palette.Swatches,3)
+        $roles.disabledAction = [WatchdogAppearance.NativeTheme]::Ink($roles.secondaryAction,$roles.disabledText,$palette.Swatches,4.5)
         return @{
             Dark = $palette.Dark; WindowsDark = $windowsDark; Custom = $true; Roles = $roles
             Contrast = $false; Panel = $roles.surface; Input = $roles.inputBackground
@@ -38,7 +57,7 @@ function Get-WindowsAppearance([bool]$contrast = [Windows.Forms.SystemInformatio
     $inputColor = $background
     $border = [WatchdogAppearance.NativeTheme]::Tint($background,$foreground,42)
     if ($contrast) {
-        $dark = $false
+        $dark = [Drawing.SystemColors]::Window.GetBrightness() -lt .5
         $panel = [Drawing.SystemColors]::Control
         $inputColor = [Drawing.SystemColors]::Window
         $foreground = [Drawing.SystemColors]::ControlText
@@ -66,9 +85,13 @@ function Get-WindowsAppearance([bool]$contrast = [Windows.Forms.SystemInformatio
 }
 
 function Set-ControlAppearance($control, $theme) {
-    $control.BackColor = if ($theme.Custom -and ($control -is [WatchdogAppearance.ThemePicker] -or
-        $control.Parent -is [WatchdogAppearance.ThemePicker])) { $theme.Roles.appBackground } else { $theme.Panel }
+    if ($control.GetType().Name -eq 'WindowLayer') { return }
+    $control.BackColor = if ($theme.Custom -and ($control -is [Windows.Forms.Form] -or
+        $control.Parent -is [Windows.Forms.Form])) { $theme.Roles.appBackground } else { $theme.Panel }
     $control.ForeColor = $theme.Text
+    if ($theme.Custom -and $control.Name -in 'Identifier','Explanation','ThemeStatus','GalleryNotice') {
+        $control.ForeColor = $theme.Roles.secondaryText
+    }
     if ($control -is [WatchdogAppearance.Label] -or $control -is [WatchdogAppearance.Button]) {
         $control.DisabledInk = if ($theme.Custom) { $theme.Roles.disabledText }
         elseif ($theme.Contrast) { [Drawing.SystemColors]::GrayText } else {
@@ -89,7 +112,9 @@ function Set-ControlAppearance($control, $theme) {
         if ($theme.Contrast) { $control.ForeColor = [Drawing.SystemColors]::WindowText }
     }
     if ($control -is [WatchdogAppearance.ThemeList]) {
-        $control.Enabled = !$theme.Contrast
+        foreach ($card in $control.Controls) {
+            if ($card.Toggle) { Set-ControlAppearance $card.Toggle $theme }
+        }
         $control.Card = $theme.Panel
         $edge = if ($theme.Custom) { $theme.Roles.selectedBorder } else { $theme.Accent }
         $muted = if ($theme.Custom) { $theme.Roles.secondaryText } else { $theme.Text }
@@ -97,14 +122,14 @@ function Set-ControlAppearance($control, $theme) {
         $control.Muted = [WatchdogAppearance.NativeTheme]::Readable($theme.Panel,$muted,$theme.Text,4.5)
         $control.Outline = if ($theme.Custom -and $theme.Roles.decorativeBorder) { $theme.Roles.decorativeBorder }
         else { [WatchdogAppearance.NativeTheme]::Tint($theme.Panel,$theme.Text,24) }
-        [WatchdogAppearance.NativeTheme]::Child($control,$theme.Dark)
+        [WatchdogAppearance.NativeTheme]::Child($control,($theme.Dark -and !$theme.Contrast))
         $control.Invalidate($true)
         return
     }
     if ($control -is [Windows.Forms.ButtonBase]) {
-        $control.FlatStyle = if ($theme.Contrast -and $control.Name -notin 'ModeButton','ThemePickerButton') { 'System' } else { 'Flat' }
+        $control.FlatStyle = if ($theme.Contrast -and $control.Name -notin 'ModeButton','ThemePickerButton','PreviewMode') { 'System' } else { 'Flat' }
         $control.FlatAppearance.BorderColor = $theme.Border
-        if ($theme.Contrast -and $control.Name -eq 'ModeButton') {
+        if ($theme.Contrast -and $control.Name -in 'ModeButton','ThemePickerButton','PreviewMode') {
             $control.FocusInk = $control.ForeColor
             $control.PressedInk = $control.HoverInk = [Drawing.SystemColors]::HighlightText
             $control.FlatAppearance.MouseDownBackColor = [Drawing.SystemColors]::Highlight
@@ -114,8 +139,7 @@ function Set-ControlAppearance($control, $theme) {
             $control.HoverInk = [Drawing.Color]::Empty
             $control.PressedInk = [Drawing.Color]::Empty
             $control.FocusInk = $theme.Text
-            $primary = $control.Name -eq 'Emphasis' -or $control.Name -eq 'DoneTheme' -or
-                ($control.Name -eq 'SaveThemes' -and $control.Enabled)
+            $primary = $control.Name -in 'Emphasis','DoneTheme','AddThemes'
             if (!$primary) {
                 $control.FlatAppearance.BorderColor = $theme.AccentInk
                 $control.ForeColor = $theme.AccentInk
@@ -131,12 +155,22 @@ function Set-ControlAppearance($control, $theme) {
                     $control.BackColor = $roles.primaryAction
                     $control.ForeColor = $roles.onPrimaryAction
                     $control.FocusInk = $roles.onPrimaryAction
+                    $control.DisabledInk = $roles.onPrimaryAction
+                } else {
+                    $control.BackColor = $roles.secondaryAction
+                    $control.ForeColor = $roles.onSecondaryAction
+                    $control.FlatAppearance.BorderColor = $roles.controlBorder
+                    $control.FlatAppearance.MouseOverBackColor = $roles.alternateSurface
+                    $control.HoverInk = $roles.hoverText
+                    $control.DisabledInk = $roles.disabledAction
+                    $control.FocusInk = $roles.actionFocus
                 }
             } elseif ($primary) {
                 $control.BackColor = $theme.Accent
                 $control.FlatAppearance.BorderColor = $theme.Accent
                 $control.ForeColor = $theme.ActionInk
                 $control.FocusInk = $control.ForeColor
+                $control.DisabledInk = $control.ForeColor
             }
             foreach ($state in 'MouseOverBackColor','MouseDownBackColor') {
                 if ($theme.Custom) { break }
@@ -153,12 +187,26 @@ function Set-ControlAppearance($control, $theme) {
         $control.Ink = $control.Edge = $theme.AccentInk
         $control.Accent = if ($theme.Contrast) { [Drawing.SystemColors]::Highlight } else { $theme.Accent }
         $control.SelectedInk = $theme.ActionInk
+        if ($theme.Custom) {
+            $control.Surface = $theme.Roles.navigationBackground
+            $control.Ink = $theme.Roles.navigationText
+            $control.Edge = $theme.Roles.controlBorder
+            $control.Accent = $theme.Roles.selectedBackground
+            $control.SelectedInk = $theme.Roles.selectedForeground
+        }
     }
     if ($control -is [Windows.Forms.Form]) {
-        [WatchdogAppearance.NativeTheme]::Child($control,$theme.Dark)
-        [WatchdogAppearance.NativeTheme]::Frame($control,$theme.Dark,$theme.Effects)
+        [WatchdogAppearance.NativeTheme]::Child($control,($theme.Dark -and !$theme.Contrast))
+        [WatchdogAppearance.NativeTheme]::Frame($control,($theme.Dark -and !$theme.Contrast),$theme.Effects)
+        if ($theme.Custom) {
+            [WatchdogAppearance.NativeTheme]::Caption($control,$theme.Roles.decorativeBorder,
+                $theme.Roles.navigationBackground,$theme.Roles.navigationText)
+        } else {
+            $empty = [Drawing.Color]::Empty
+            [WatchdogAppearance.NativeTheme]::Caption($control,$empty,$empty,$empty)
+        }
     } else {
-        [WatchdogAppearance.NativeTheme]::Child($control,$theme.Dark)
+        [WatchdogAppearance.NativeTheme]::Child($control,($theme.Dark -and !$theme.Contrast))
     }
     foreach ($child in $control.Controls) {
         Set-ControlAppearance $child $theme
@@ -178,7 +226,7 @@ function Update-WindowsAppearance {
         $value = $theme[$_]
         if ($value -is [Drawing.Color]) { $value.ToArgb() } else { [string]$value }
     }) -join '|'
-    $key += "|$script:preferredMode"
+    $key += "|$script:preferredMode|$script:libraryWarning"
     $windows = @([Windows.Forms.Application]::OpenForms | Where-Object {
         $_.Tag -is [WatchdogAppearance.DialogLayout] -and $_.WindowState -ne 'Minimized'
     })
@@ -194,27 +242,38 @@ function Update-WindowsAppearance {
         elseif ([WatchdogAppearance.NativeTheme]::Contrast($theme.Accent,(Get-WindowsColor Background)) -ge 4.5) {
             Get-WindowsColor Background
         } else { Get-WindowsColor Foreground }
-    $paletteButton.Enabled = !$theme.Contrast
-    $current = if ($theme.Contrast) { 'Windows contrast theme is active' }
+    $current = if ($theme.Contrast) { 'Windows contrast theme' }
         elseif ($theme.Custom) { $script:palettes[$script:preferredMode].Name }
-        elseif ($script:preferredMode -eq 'System') { 'System Default' } else { $script:preferredMode }
+        elseif ($script:preferredMode -eq 'System') { 'System Default' } else { 'Manual' }
     $paletteButton.AccessibleName = 'Color themes'
-    $paletteButton.AccessibleDescription = "Current theme: $current"
+    $paletteButton.AccessibleDescription = 'Choose a theme or return to System Default.'
     $modeTip.SetToolTip($paletteButton, 'Color themes')
-    $modeButton.ShowSun = !($theme.Dark -or ($theme.Contrast -and $theme.WindowsDark))
-    $action = if ($theme.Contrast) { 'Use system default' }
-        elseif ($theme.Dark) { 'Switch to light mode' } else { 'Switch to dark mode' }
-    $modeButton.AccessibleName = $action
-    $modeTip.SetToolTip($modeButton, $action)
+    $modeButton.ShowSun = !$theme.Dark
+    $state = if ($theme.Dark) { 'Dark' } else { 'Light' }
+    $partner = $script:palettes[$script:preferredMode].Partner
+    $target = if ($partner) { Get-ThemeLabel $partner }
+        elseif ($theme.Dark) { 'light mode' } else { 'dark mode' }
+    $help = "Click to switch to $target. Right-click or Shift-click to restore System Default."
+    if ($theme.Contrast) { $help += ' Windows contrast takes precedence.' }
+    $modeButton.AccessibleName = "App appearance: $state ($current)"
+    $modeButton.AccessibleDescription = $help
+    $modeTip.SetToolTip($modeButton, "$($modeButton.AccessibleName)`n$help")
     [WatchdogAppearance.NativeTheme]::Menus($theme.Contrast, $script:preferredMode -eq 'System', $theme.Dark)
     foreach ($window in $windows) {
+        $window.Tag.BeginAppearance($window,$script:preferredMode,$theme.Contrast)
         if ($window -eq $form) {
             $window.Tag.Fit($window, $theme.Family, $theme.Scale, $title)
         } else {
             $window.Tag.Fit($window, $theme.Family, $theme.Scale, $null)
         }
+        if ($window -is [WatchdogAppearance.ThemePicker]) { Update-ThemeGallery $window $theme }
         Set-ControlAppearance $window $theme
         if ($window -eq $form) { Update-AppControls; Update-RecoveryControls }
+    }
+    foreach ($window in $windows) {
+        if ($theme.Custom) {
+            $window.Tag.EndAppearance($window,$theme.Roles.modalScrim,$script:palettes[$script:preferredMode].ScrimOpacity)
+        } else { $window.Tag.EndAppearance($window,[Drawing.Color]::Empty,0) }
     }
 }
 

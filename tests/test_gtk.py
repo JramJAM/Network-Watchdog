@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 """Exercise the real GTK controls with only an in-memory model, never a monitor."""
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -44,6 +45,14 @@ def setUpModule():
         raise AssertionError('Native Wayland required.')
 
 
+def bundled_themes():
+    source = Path(__file__).resolve().parents[1] / 'assets' / 'JAM Themes.json'
+    themes = json.loads(source.read_text(encoding='utf-8'))['themes']
+    for theme in themes:
+        theme['partnerKey'] = 'theme:' + theme['pairedThemeId']
+    return themes
+
+
 def fixture():
     values = dict(TARGETS='127.0.0.1', REQUIRED_HOSTS='', FAILURE_RULE='Any',
                   DRY_RUN=True, LOCK_WORKSTATION=True, SCHEDULE_SHUTDOWN=True,
@@ -58,7 +67,8 @@ def fixture():
                 actions=[dict(Key=key, Label=key, Field=field) for key, field in actions],
                 labels=dict(DRY_RUN='Dry run', LOCK_WORKSTATION='Lock', SCHEDULE_SHUTDOWN='Shutdown'),
                 tabs=['Monitoring', 'Failure response', 'Recovery response', 'Event history'],
-                startup=False, events=[], status='Ready', themes=[], mode='System')
+                startup=False, events=[], status='Ready', themes=bundled_themes(), mode='System',
+                libraryWarning='')
 
 
 class FakeBridge:
@@ -68,6 +78,7 @@ class FakeBridge:
         self.block = threading.Event()
         self.block.set()
         self.model = fixture()
+        self.exports = []
 
     def request(self, op, **args):
         self.calls.append(op)
@@ -89,27 +100,27 @@ class FakeBridge:
         if op == 'license':
             return dict(text='Sample license')
         if op == 'mode':
+            self.model['mode'] = args['mode']
             return args
         if op == 'processes':
             return dict(names=['sample'])
         if op == 'import':
-            return dict(themes=[sample_theme()], skipped=0)
-        if op == 'themes':
-            return dict(themes=args['themes'], mode='System')
+            item = dict(self.model['themes'][0], id='example', partnerKey=None, name='Night & day')
+            self.model['themes'] = [*self.model['themes'], item]
+            return dict(self.model, message='Added 1 theme.')
+        if op == 'remove':
+            self.model['themes'] = [theme for theme in self.model['themes']
+                                    if 'theme:' + theme['id'] != args['key']]
+            if self.model['mode'] == args['key']:
+                self.model['mode'] = 'System'
+            return dict(self.model, message='Removed 1 theme.')
+        if op == 'export':
+            self.exports.append(args)
+            return dict(self.model, message='Exported.')
         raise AssertionError('Unexpected operation')
 
     def close(self):
         self.closed = True
-
-
-def sample_theme():
-    roles = ('appBackground primaryText selectedBackground selectedForeground selectedBorder '
-             'focusIndicator surface controlBorder inputBackground inputText primaryAction '
-             'onPrimaryAction primaryHover onPrimaryHover primaryPressed onPrimaryPressed '
-             'secondaryText disabledText').split()
-    return dict(id='example', name='Night & day', appearance='dark', description='Sample',
-                swatches=dict(a='#102030', b='#ffffff', c='#304050', d='#ffddaa', e='#ddeeff'),
-                roles={name: 'b' if 'text' in name.lower() else 'a' for name in roles})
 
 
 def until(done):
@@ -236,53 +247,247 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(text(self.window.results), '')
         self.assertNotIn('apply', self.backend.calls)
 
-    def test_theme_and_license_dialogs(self):
-        appearance = self.window.appearance
-        appearance.toggle.clicked()
-        self.assertNotEqual(appearance.mode, 'System')
-        appearance.toggle.clicked()
-        self.assertEqual(appearance.mode, 'System')
-
-        def add():
-            window = active_dialog()
-            find(window, Gtk.Button, 'Add from JSON…').clicked()
-            window.response(Gtk.ResponseType.OK)
+    def run_dialog(self, launch, verify):
+        def run():
+            window = next(w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.Dialog)
+                          and w.get_mapped() and w.get_transient_for() == parent)
+            try:
+                verify(window)
+            except Exception:
+                self.errors.append(sys.exc_info())
+            finally:
+                window.response(Gtk.ResponseType.CLOSE)
             return False
 
-        with patch('widgets.choose_files', return_value=['example.json']):
-            GLib.idle_add(add)
-            appearance.manage(self.window)
-        self.assertEqual(len(appearance.themes), 1)
+        parent = self.window.appearance.open_picker
+        parent = parent.window if parent else self.window
+        GLib.idle_add(run)
+        launch()
+        if self.errors:
+            raise self.errors.pop(0)[1]
 
-        selections = []
+    def test_theme_toolbar(self):
+        app = self.window.appearance
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(setattr, settings.props, 'gtk_enable_animations', settings.props.gtk_enable_animations)
+        settings.props.gtk_enable_animations = False
+        first = 'Light' if app.dark else 'Dark'
+        app.toggle.clicked()
+        self.assertEqual(app.mode, first)
+        self.assertIsNone(app.fade)
+        app.toggle.clicked()
+        self.assertEqual(app.mode, 'Dark' if first == 'Light' else 'Light')
+        self.assertIn('Right-click', app.toggle.get_tooltip_text())
+        for mouse_button in (3, 1):
+            event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+            event.button = mouse_button
+            event.state = Gdk.ModifierType.SHIFT_MASK if mouse_button == 1 else 0
+            app.toggle.emit('button-press-event', event)
+            self.assertEqual(app.mode, 'System')
+            app.toggle.clicked()
+        self.assertNotIn('apply', self.backend.calls)
 
-        def choose():
-            window = active_dialog()
-            gallery = find(window, Gtk.FlowBox)
-            gallery.emit('child-activated', gallery.get_child_at_index(1))
+    def test_empty_library_and_warning(self):
+        app = self.window.appearance
+        app.accept(dict(mode='System', themes=[], libraryWarning='Check the library.'))
+
+        def empty(window):
+            picker = app.open_picker
+            self.assertEqual(len(picker.cards), 1)
+            self.assertEqual(window.get_focus(), picker.cards[0].button)
+            self.assertTrue(picker.cards[0].button.get_active())
+            self.assertIn('Add/remove themes', picker.hint.get_text())
+            self.assertEqual(picker.status.get_text(), 'Check the library.')
+
+        self.run_dialog(app.palette.clicked, empty)
+        self.assertNotIn('mode', self.backend.calls)
+
+    def test_theme_picker(self):
+        app = self.window.appearance
+        self.window.inputs['MAX_FAILS'].set_value(88)
+        settings = Gtk.Settings.get_default()
+        prior = settings.props.gtk_theme_name
+        self.addCleanup(setattr, settings.props, 'gtk_theme_name', prior)
+        settings.props.gtk_theme_name = 'Adwaita'
+
+        def choose(window):
+            picker = app.open_picker
+            window.resize(1024, 680)
+            until(lambda: picker.columns == 3 and picker.cards[0].cell.get_allocated_width() > 800)
+            self.assertEqual(len(picker.cards), 14)
+            self.assertTrue(picker.cards[0].button.get_active())
+            self.assertEqual(window.get_focus(), picker.cards[0].button)
+            names = [c.current['name'] for c in picker.cards[1:]]
+            self.assertEqual(names, sorted(names))
+            self.assertTrue(all(c.partner for c in picker.cards[1:]))
+            settings.props.gtk_theme_name = 'Adwaita-dark'
+            self.assertTrue(all(c.current['appearance'] == 'dark' for c in picker.cards[1:]))
+            settings.props.gtk_theme_name = 'Adwaita'
+            self.assertTrue(all(c.current['appearance'] == 'light' for c in picker.cards[1:]))
+            card = picker.cards[1]
+            card.button.grab_focus()
+            window.child_focus(Gtk.DirectionType.TAB_FORWARD)
+            self.assertEqual(window.get_focus(), card.preview)
+            picker.cards[-1].preview.grab_focus()
+            window.child_focus(Gtk.DirectionType.TAB_FORWARD)
+            self.assertEqual(window.get_focus(), picker.manage)
+            window.child_focus(Gtk.DirectionType.TAB_BACKWARD)
+            self.assertEqual(window.get_focus(), picker.cards[-1].preview)
+            card.preview.grab_focus()
+            card.preview.clicked()
+            self.assertEqual(card.current['appearance'], 'dark')
+            self.assertEqual(app.mode, 'System')
+            self.assertNotIn('mode', self.backend.calls)
+            app.update()
+            self.assertEqual(card.current['appearance'], 'dark')
+            card.button.grab_focus()
             event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
-            for event.keyval in (Gdk.KEY_Home, Gdk.KEY_End):
-                gallery.emit('key-press-event', event)
-                selections.append(appearance.mode)
-            window.response(Gtk.ResponseType.CLOSE)
-            return False
 
-        GLib.idle_add(choose)
-        appearance.palette.clicked()
-        self.assertEqual(selections, ['System', 'example'])
-        self.assertEqual(appearance.mode, 'example')
+            def press(key):
+                event.keyval = key
+                self.assertTrue(window.emit('key-press-event', event))
 
-        def remove():
-            window = active_dialog()
-            find(window, Gtk.ListBox).select_all()
-            find(window, Gtk.Button, 'Remove selected').clicked()
-            window.response(Gtk.ResponseType.OK)
-            return False
+            press(Gdk.KEY_Return)
+            self.assertTrue(app.dark and card.button.get_active())
+            self.assertTrue(all(c.current['appearance'] == 'dark' for c in picker.cards[1:]))
+            self.assertIn('Apple (Dark)', picker.status.get_text())
+            applied = app.mode
+            card.preview.clicked()
+            self.assertFalse(card.button.get_active())
+            self.assertEqual(app.mode, applied)
+            self.assertIn('Apple (Dark)', picker.status.get_text())
+            card.preview.clicked()
+            self.assertTrue(card.button.get_active())
+            until(lambda: app.fade is None)
+            def foreground(target):
+                color = target.get_style_context().get_color(target.get_state_flags())
+                return '#%02X%02X%02X' % tuple(round(v * 255) for v in (color.red, color.green, color.blue))
 
-        GLib.idle_add(remove)
-        appearance.manage(self.window)
-        self.assertFalse(appearance.themes)
-        self.assertEqual(appearance.mode, 'System')
+            expected = card.current['swatches'][card.current['roles']['primaryText']]
+            until(lambda: all(foreground(w) == expected for w in (self.window, window, card.button)))
+            capture = os.getenv('WATCHDOG_PICKER_CAPTURE')
+            if capture:
+                # Run under Xvfb. Only the real picker, with bundled themes and
+                # a disposable in-memory Settings profile, is captured.
+                self.assertEqual(window.get_display().__gtype__.name, 'GdkX11Display')
+                picker.pane.get_vadjustment().set_value(0)
+                for item in picker.cards:
+                    item.button.set_has_tooltip(False)
+                    if item.preview:
+                        item.preview.set_has_tooltip(False)
+                end = time.monotonic() + .4
+                until(lambda: time.monotonic() > end)
+                image = Gdk.pixbuf_get_from_window(window.get_window(), 0, 0, *window.get_size())
+                with open(capture, 'xb') as output:
+                    output.write(image.save_to_bufferv('png', [], [])[1])
+            press(Gdk.KEY_Right)
+            self.assertEqual(window.get_focus(), picker.cards[2].button)
+            press(Gdk.KEY_Down)
+            target = picker.cards[5].button
+            self.assertEqual(window.get_focus(), target)
+            window.resize(720, 560)
+            until(lambda: picker.columns == 2)
+            window.resize(420, 530)
+            until(lambda: picker.columns == 1)
+            self.assertEqual(window.get_focus(), target)
+            press(Gdk.KEY_End)
+            self.assertTrue(picker.cards[-1].button.get_active())
+            press(Gdk.KEY_Home)
+            self.assertEqual(app.mode, 'System')
+            press(Gdk.KEY_Down)
+            self.assertTrue(card.button.get_active())
+            card.preview.clicked()
+            press(Gdk.KEY_space)
+            self.assertEqual(app.mode, applied)
+            press(Gdk.KEY_Escape)
+
+        self.run_dialog(app.palette.clicked, choose)
+        self.assertEqual(self.window.get_focus(), app.palette)
+        self.assertIn('Apple (Light)', app.toggle.get_tooltip_text())
+        app.toggle.clicked()
+        self.assertFalse(app.dark)
+        self.assertIn('Apple (Dark)', app.toggle.get_tooltip_text())
+        app.toggle.clicked()
+        self.assertTrue(app.dark)
+        persisted = app.mode
+        settings.props.gtk_theme_name = 'HighContrast'
+        self.assertTrue(app.contrast)
+        self.assertFalse(app.providers)
+        self.assertIsNone(app.fade)
+        settings.props.gtk_theme_name = 'Adwaita'
+        self.assertEqual(app.mode, persisted)
+        self.assertTrue(app.dark)
+
+        def reopen(window):
+            self.assertEqual(window.get_focus(), app.open_picker.cards[1].button)
+            self.assertTrue(all(c.current['appearance'] == 'dark' for c in app.open_picker.cards[1:]))
+
+        self.run_dialog(app.palette.clicked, reopen)
+        self.assertEqual(self.window.values()['MAX_FAILS'], 88)
+        self.assertNotIn('apply', self.backend.calls)
+
+    def test_manager_and_unpaired(self):
+        app = self.window.appearance
+        app.select(self.window, 'Light')
+        app.themes[0]['name'] = 'Alpha'
+        app.themes[1]['name'] = 'Zulu'
+
+        def manager(window):
+            with patch('widgets.choose_files', return_value=['example.json']):
+                find(window, Gtk.Button, 'Add themes…').clicked()
+            self.assertEqual(len(app.themes), 27)
+            menu = find(window, Gtk.MenuButton).get_popup()
+            with patch('widgets.export_path', return_value='new.json'), \
+                    patch('widgets.export_folder', return_value='new-folder'):
+                for caption in ('Export theme…', 'Export light and dark together…',
+                                'Export light and dark separately…'):
+                    find(menu, Gtk.MenuItem, caption).activate()
+                find(window, Gtk.Button, 'Export whole collection…').clicked()
+                rows = find(window, Gtk.ScrolledWindow).get_child().get_child()
+                find(rows.get_children()[-1], Gtk.Button, 'Export…').clicked()
+            self.assertEqual([op['kind'] for op in self.backend.exports],
+                             ['single', 'linked', 'separate', 'all', 'single'])
+            self.assertEqual(self.backend.exports[2], dict(kind='separate', path='new-folder',
+                                                         key='theme:' + app.themes[0]['id']))
+            self.assertEqual(self.backend.exports[-1]['key'], 'theme:example')
+            with patch('widgets.export_folder', return_value=None):
+                find(menu, Gtk.MenuItem, 'Export light and dark separately…').activate()
+            self.assertEqual(len(self.backend.exports), 5)
+
+        def picker(window):
+            gallery = app.open_picker
+            renamed = gallery.cards[1]
+            renamed.preview.grab_focus()
+            renamed.preview.clicked()
+            self.assertIs(renamed, gallery.cards[-1])
+            self.assertEqual(window.get_focus(), renamed.preview)
+            self.run_dialog(gallery.manage.clicked, manager)
+            self.assertEqual(window.get_focus(), gallery.manage)
+            self.assertEqual(gallery.cards[-1].current['name'], 'Zulu')
+            fixed = next(c for c in gallery.cards[1:] if c.current['id'] == 'example')
+            self.assertIsNone(fixed.preview)
+            fixed.button.clicked()
+            self.assertEqual(app.mode, 'theme:example')
+
+        self.run_dialog(app.palette.clicked, picker)
+        app.toggle.clicked()
+        self.assertEqual(app.mode, 'Dark')
+        app.select(self.window, 'theme:example')
+
+        def remove(window):
+            rows = find(window, Gtk.ScrolledWindow).get_child().get_child()
+            target = find(rows.get_children()[-1], Gtk.Button, 'Remove…')
+            with patch('widgets.notice', return_value=False):
+                target.clicked()
+            self.assertEqual(app.mode, 'theme:example')
+            with patch('widgets.notice', return_value=True):
+                target.clicked()
+            self.assertEqual(app.mode, 'System')
+            self.assertEqual(len(app.themes), 26)
+
+        self.run_dialog(lambda: app.manage(self.window), remove)
+
+    def test_license_dialog(self):
         corner = find(self.window, Gtk.EventBox)
         event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
         event.button = 1

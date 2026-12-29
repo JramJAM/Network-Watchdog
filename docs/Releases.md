@@ -38,8 +38,9 @@ saves an isolated profile, then checks the new reader and the saved files.
 For later releases also test an upgrade from the latest distinct published
 Windows ZIP. Check its layout and checksum before adapting the fixture.
 The test also accepts the verified 20261219, 20261221 and 20261224 Windows
-ZIPs. It checks saved history retention, imports the collection bundled
-with the 20261219 version and checks a disabled recovery command from 20261224.
+ZIPs, plus the 20261226 Windows ZIP. It checks saved history retention,
+preserves the old collection separately, verifies the new theme library
+and checks a disabled recovery command from the two latest versions.
 
 Publish both packages together. For each requested release, review the public
 manual and screenshots before choosing the reviewed commit. Explain how to

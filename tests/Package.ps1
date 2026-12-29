@@ -7,6 +7,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem, System.Drawing
 $build = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\Build-Portable.ps1'
 $product = 'JAM Network Watchdog'
 $release20261224 = 'ba9b5b8790e8220ffa9778691a8440818770e0542e5f8537dd83fde702f397a2'
+$release20261226 = '049911c081143dad889963041e7dd5e8016bcd76abcc79e9bc122d8869c11e47'
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $name = 'JAM-Watchdog-package-' + [guid]::NewGuid().ToString('N')
 $sandbox = Join-Path $temp $name
@@ -35,13 +36,14 @@ function Write-PreviousProfile {
     $copy = Join-Path $sandbox 'previous.zip'
     Copy-Item -LiteralPath $PreviousZip -Destination $copy
     $checksum = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
-    if ($checksum -notin $original, $release20261219, $release20261221, $release20261224) { throw 'Unrecognized previous Watchdog ZIP.' }
+    if ($checksum -notin $original, $release20261219, $release20261221, $release20261224, $release20261226) { throw 'Unrecognized previous Watchdog ZIP.' }
     $usesAppFolder = $checksum -ne $original
     [IO.Compression.ZipFile]::ExtractToDirectory($copy, $old)
     if ($usesAppFolder) { $old = Join-Path $old $product }
     . (Get-ConfigurationBlock $old)
     if ($settingsPath -ne $fixture) { throw 'Unexpected previous profile path.' }
     $relative = if ($usesAppFolder) { 'app/watchdog-settings.ps1' } else { 'data/watchdog-settings.ps1' }
+    if ($checksum -eq $release20261226) { $relative = 'app/watchdog-editor.ps1' }
     $text = [IO.File]::ReadAllText((Join-Path $old $relative))
     $ast = ([scriptblock]::Create($text)).Ast
     $functions = @('Write-SettingsFile')
@@ -51,11 +53,9 @@ function Write-PreviousProfile {
     }
     if ($checksum -eq $release20261219) {
         $catalog = Join-Path $old 'app/modern-color-schemes.json'
-        . (Join-Path $moved 'app/watchdog-theme-library.ps1')
-        $pending = [ordered]@{}
-        if ((Import-ThemeFiles $pending @($catalog)) -ne 0 -or $pending.Count -ne 22) {
-            throw 'Cannot import the previous bundled collection.'
-        }
+        # Keep the former catalog out of the active library, just as on upgrade.
+        [void][IO.Directory]::CreateDirectory($watchdogDirectory)
+        [IO.File]::Copy($catalog, (Join-Path $watchdogDirectory 'themes.local.json'))
     }
     foreach ($name in $functions) {
         $function = $ast.Find({
@@ -73,7 +73,7 @@ function Write-PreviousProfile {
     $values.LOCK_WORKSTATION = $false
     $values.SCHEDULE_SHUTDOWN = $false
     $values.CLOSE_APPS = @(@{ Image = "Sample $([char]0x03A9).exe"; Enabled = $false })
-    if ($checksum -eq $release20261224) {
+    if ($checksum -in $release20261224,$release20261226) {
         $values.RECOVERY_COMMANDS = @(@{ Value = 'echo Sample'; Enabled = $false })
     }
     if ($usesAppFolder) {
@@ -100,7 +100,8 @@ function Assert-PackageContents($Archive, $Destination) {
     $expected = @("$product.bat", 'settings.bat', 'app/LICENSE', 'app/README.md',
         'app/watchdog-editor.ps1', 'app/watchdog-history.cs',
         'app/watchdog-settings.ps1', 'app/watchdog-recovery.ps1', 'app/watchdog-startup.ps1', 'app/watchdog-theme.cs', 'app/watchdog-theme.ps1',
-        'app/watchdog-palettes.ps1', 'app/watchdog-theme-library.ps1')
+        'app/watchdog-palettes.ps1', 'app/watchdog-theme-library.ps1',
+        'app/watchdog-theme-file.cs', 'app/assets/JAM Themes.json')
     [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)
     $folder = Join-Path $Destination $product
     $app = Join-Path $folder 'app'
@@ -109,6 +110,7 @@ function Assert-PackageContents($Archive, $Destination) {
     foreach ($entry in $expected) {
         $inputPath = switch ($entry) {
             'settings.bat' { "$product Settings.bat" }
+            'app/assets/JAM Themes.json' { 'assets/JAM Themes.json' }
             'app/LICENSE' { 'LICENSE' }
             'app/README.md' { 'README.md' }
             default { $entry -replace '^app/', 'src/' }
@@ -191,14 +193,24 @@ try {
     if ($settingsPath -ne $fixture -or !(Read-WatchdogSettings).DRY_RUN) { throw 'Moved copy lost its clean defaults.' }
     if ($PreviousZip) {
         Write-PreviousProfile
-        $before = Get-FileHash -LiteralPath $settingsPath, $eventPath, (Join-Path $watchdogDirectory 'appearance.txt')
+        $legacy = Join-Path $watchdogDirectory 'themes.local.json'
+        if (![IO.File]::Exists($legacy)) {
+            [IO.File]::WriteAllText($legacy, '{"schemaVersion":2,"themes":[]}')
+        }
+        $before = Get-FileHash -LiteralPath $settingsPath, $eventPath, $legacy, (Join-Path $watchdogDirectory 'appearance.txt')
+        . (Join-Path $moved 'app/watchdog-editor.ps1')
+        . (Join-Path $moved 'app/watchdog-theme-library.ps1')
+        Initialize-ThemeLibrary
+        if ($libraryError -or $palettes.Count -ne 26 -or $preferredMode -cne 'System') {
+            throw 'Moved Settings did not install JAM Themes on upgrade.'
+        }
         . (Get-ConfigurationBlock $moved)
         $watchdogDefaults.HISTORY_DAYS = 7
         $watchdogNumbers += @{ Key = 'HISTORY_DAYS'; Label = 'Days to keep'; Min = 1; Max = 9999 }
         $loaded = Read-WatchdogSettings
         $expectedDays = if (Test-Path -LiteralPath (Join-Path $sandbox "previous/$product/app/watchdog-settings.ps1")) { 3 } else { 7 }
         if ($loaded.RECOVERY_APPS.Count) { throw 'Unexpected recovery apps.' }
-        if ((Get-FileHash -LiteralPath $PreviousZip).Hash -eq $release20261224) {
+        if ((Get-FileHash -LiteralPath $PreviousZip).Hash -in $release20261224,$release20261226) {
             if ($loaded.RECOVERY_COMMANDS.Count -ne 1 -or $loaded.RECOVERY_COMMANDS[0].Enabled -or
                 $loaded.RECOVERY_COMMANDS[0].Value -cne 'echo Sample') { throw 'Previous recovery command changed.' }
         } elseif ($loaded.RECOVERY_COMMANDS.Count) { throw 'Unexpected recovery commands.' }

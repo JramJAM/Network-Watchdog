@@ -63,9 +63,37 @@ namespace WatchdogAppearance {
             DwmSetWindowAttribute(form.Handle, 38, ref backdrop, sizeof(int));
         }
 
+        [DllImport("user32.dll")]
+        private static extern bool ShowScrollBar(IntPtr window, int bar, bool visible);
+
+        // Setting a dark native theme after a DPI change can resurrect a stale
+        // horizontal bar even when WinForms reports no horizontal overflow.
+        public static void FitWidth(Panel panel) {
+            if (panel.IsHandleCreated && panel.DisplayRectangle.Width <= panel.ClientSize.Width)
+                ShowScrollBar(panel.Handle, 0, false);
+        }
+
         public static void Child(Control control, bool dark) {
             string theme = dark ? (control is ComboBox ? "DarkMode_CFD" : "DarkMode_Explorer") : null;
             SetWindowTheme(control.Handle, theme, null);
+            if (control is ThemeList || control.Name == "MyThemes") FitWidth((Panel)control);
+        }
+
+        public static void Caption(Form form, Color border, Color background, Color ink) {
+            int attribute = 34;
+            foreach (Color color in new[] { border, background, ink }) {
+                int value = color.IsEmpty ? -1 : ColorTranslator.ToWin32(color);
+                DwmSetWindowAttribute(form.Handle, attribute++, ref value, sizeof(int));
+            }
+        }
+
+        // Only the live UI receives contrast corrections. The JSON and miniature
+        // keep the author's colors, including deliberately monochrome samples.
+        public static Color Ink(Color fill, Color ink, Color[] swatches, double minimum) {
+            if (Contrast(fill, ink) >= minimum) return ink;
+            Color best = swatches.OrderByDescending(c => Contrast(fill, c)).First();
+            if (Contrast(fill, best) >= minimum) return best;
+            return Contrast(fill, Color.Black) > Contrast(fill, Color.White) ? Color.Black : Color.White;
         }
 
         public static Color Tint(Color surface, Color ink, int percent) {
@@ -197,6 +225,105 @@ namespace WatchdogAppearance {
         }
     }
 
+    // An input-transparent child keeps the owner's native controls, bounds,
+    // keyboard focus and tab order intact. No desktop pixels or files are used.
+    internal sealed class WindowLayer : Control {
+        [DllImport("user32.dll")]
+        private static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
+        [DllImport("user32.dll")]
+        private static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern bool SystemParametersInfo(uint action, uint value, out int enabled, uint flags);
+        public static bool CanAnimate {
+            get {
+                int enabled;
+                return !SystemInformation.HighContrast && SystemParametersInfo(0x1042, 0, out enabled, 0) && enabled != 0;
+            }
+        }
+
+        private readonly Timer timer = new Timer { Interval = 16 };
+        private Bitmap previous;
+        private int start;
+        protected override CreateParams CreateParams {
+            get {
+                var p = base.CreateParams;
+                p.ExStyle |= 0x80000 | 0x20 | 0x8000000; // Layered, transparent, no activation
+                return p;
+            }
+        }
+
+        private WindowLayer() {
+            TabStop = false;
+            SetStyle(ControlStyles.Selectable, false);
+            Enabled = false;
+            Visible = false;
+        }
+
+        private bool ShowOver(Form owner, double opacity) {
+            Bounds = owner.ClientRectangle;
+            owner.Controls.Add(this);
+            BringToFront();
+            if (!SetLayeredWindowAttributes(Handle, 0, (byte)Math.Round(opacity*255), 2)) return false;
+            Visible = true;
+            Refresh();
+            return true;
+        }
+
+        public static WindowLayer Dim(Form owner, Color color, double opacity) {
+            var layer = new WindowLayer { BackColor = color };
+            if (layer.ShowOver(owner, opacity)) return layer;
+            layer.Dispose();
+            return null;
+        }
+
+        // Cache only the preceding client frame, in memory until the 200 ms
+        // transition ends. A failed snapshot simply skips the transition.
+        public static WindowLayer CaptureFrame(Form owner) {
+            if (!owner.Visible || owner.ClientSize.Width < 1 || owner.ClientSize.Height < 1) return null;
+            var layer = new WindowLayer();
+            try {
+                layer.previous = new Bitmap(owner.ClientSize.Width, owner.ClientSize.Height,
+                    System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                bool ok;
+                using (var g = Graphics.FromImage(layer.previous)) {
+                    IntPtr dc = g.GetHdc();
+                    try { ok = PrintWindow(owner.Handle, dc, 3); }
+                    finally { g.ReleaseHdc(dc); }
+                }
+                if (ok && layer.ShowOver(owner, 1)) return layer;
+            } catch (ExternalException) {
+            } catch (OutOfMemoryException) { }
+            layer.Dispose();
+            return null;
+        }
+
+        public void Fade() {
+            start = Environment.TickCount;
+            timer.Tick += delegate {
+                double remaining = 1 - unchecked(Environment.TickCount-start) / 200.0;
+                if (remaining <= 0 || !CanAnimate)
+                    Dispose();
+                else SetLayeredWindowAttributes(Handle, 0, (byte)(255*remaining*remaining), 2);
+            };
+            timer.Start();
+        }
+
+        protected override void OnPaint(PaintEventArgs e) {
+            if (previous == null) e.Graphics.Clear(BackColor);
+            else e.Graphics.DrawImageUnscaled(previous, 0, 0);
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                timer.Dispose();
+                if (previous != null) previous.Dispose();
+                previous = null;
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     // Preserve the original layout for each DPI/text-scale transition. Repeated
     // relative scaling rounds the same controls over and over and clips labels.
     public sealed class DialogLayout : IDisposable {
@@ -207,6 +334,25 @@ namespace WatchdogAppearance {
         private bool compact;
         private float lastScale;
         private Rectangle lastWork;
+        private WindowLayer scrim, fade;
+        private string appliedMode;
+        private bool wasContrast;
+        public bool IsDimmed { get { return scrim != null && !scrim.IsDisposed; } }
+
+        public void BeginAppearance(Form window, string key, bool contrast) {
+            if (fade != null) fade.Dispose();
+            fade = appliedMode != null && key != appliedMode && !contrast && !wasContrast &&
+                WindowLayer.CanAnimate ?
+                WindowLayer.CaptureFrame(window) : null;
+            appliedMode = key;
+            wasContrast = contrast;
+        }
+
+        public void EndAppearance(Form window, Color color, double opacity) {
+            if (scrim != null) scrim.Dispose();
+            scrim = window.Owner != null && opacity > 0 ? WindowLayer.Dim(window.Owner, color, opacity) : null;
+            if (fade != null) fade.Fade();
+        }
 
         public DialogLayout(Form form) {
             size = form.ClientSize;
@@ -226,6 +372,7 @@ namespace WatchdogAppearance {
             var work = Screen.FromControl(form).WorkingArea;
             bool rescale = body == null || lastDpi != dpi || lastScale != textScale || body.Name != family;
             var picker = form as ThemePicker;
+            var manager = form as ThemeManager;
             bool empty = picker != null && picker.Controls["ThemeList"].Controls.Count == 1;
             if (!rescale && work == lastWork && compact == empty) return;
             compact = empty;
@@ -233,7 +380,7 @@ namespace WatchdogAppearance {
             form.AutoScrollPosition = Point.Empty;
             form.AutoScrollMinSize = Size.Empty;
             form.AutoScroll = false;
-            var logical = compact ? new Size(640, 190) : size;
+            var logical = compact ? new Size(640, 270) : size;
             var desired = new Size((int)Math.Ceiling(logical.Width * scale), (int)Math.Ceiling(logical.Height * scale));
             int maxWidth = Math.Max(1, work.Width - form.Width + form.ClientSize.Width);
             int maxHeight = Math.Max(1, work.Height - form.Height + form.ClientSize.Height);
@@ -285,11 +432,17 @@ namespace WatchdogAppearance {
                     form.ClientSize = new Size(Math.Min(desired.Width, maxWidth), Math.Min(desired.Height, maxHeight));
                     form.MinimumSize = new Size(Math.Min(form.Width, (int)(380 * scale)),
                         Math.Min(form.Height, (int)(300 * scale)));
+                } else if (manager != null) {
+                    manager.MinimumSize = Size.Empty;
+                    manager.ClientSize = new Size(Math.Min(desired.Width, maxWidth), Math.Min(desired.Height, maxHeight));
+                    manager.MinimumSize = new Size(Math.Min(manager.Width, (int)(340*scale) + work.Width - maxWidth),
+                        Math.Min(manager.Height, (int)(445*scale) + work.Height - maxHeight));
+                    manager.Arrange();
                 } else if (picker != null) {
                     if (compact && maxWidth < 640*scale) desired.Height = (int)(300*scale);
                     picker.MinimumSize = Size.Empty;
                     picker.ClientSize = new Size(Math.Min(desired.Width, maxWidth), Math.Min(desired.Height, maxHeight));
-                    picker.MinimumSize = new Size(Math.Min(picker.Width, (int)((compact ? 580 : 336)*scale) + work.Width - maxWidth),
+                    picker.MinimumSize = new Size(Math.Min(picker.Width, (int)(320*scale) + work.Width - maxWidth),
                         Math.Min(picker.Height, (int)(300*scale) + work.Height - maxHeight));
                     picker.Arrange();
                 } else {
@@ -307,6 +460,8 @@ namespace WatchdogAppearance {
         }
 
         public void Dispose() {
+            if (scrim != null) scrim.Dispose();
+            if (fade != null) fade.Dispose();
             if (body != null) body.Dispose();
             if (heading != null) heading.Dispose();
             if (section != null) section.Dispose();
@@ -355,6 +510,11 @@ namespace WatchdogAppearance {
             Controls["GalleryHeading"].SetBounds(x, px(narrow ? 6 : 14), px(160), px(34));
             int start = narrow ? x : x + px(164);
             Controls["GalleryHint"].SetBounds(start, px(narrow ? 38 : 15), w - start - x, px(34));
+            if (Controls["GalleryWarning"].Text.Length > 0) {
+                int lines = px(narrow ? 55 : 36);
+                Controls["GalleryWarning"].SetBounds(x, top, w-2*x, lines);
+                top += lines;
+            } else Controls["GalleryWarning"].Height = 0;
             list.SetBounds(x, top, w - x - px(8), Math.Max(1, h - top - footer));
             int manageLeft = w - x - px(280);
             Controls["GalleryNotice"].SetBounds(x, h - footer, stack ? w - 2*x : manageLeft - x - px(12),
@@ -364,19 +524,87 @@ namespace WatchdogAppearance {
         }
     }
 
-    // Native radio buttons provide one tab stop, checked state and an accessible
-    // action for every card. Grid navigation follows the current column count.
+    public sealed class ThemeManager : Form {
+        public bool Confirming { get; set; }
+        public bool Exporting { get; set; }
+
+        protected override void OnResize(EventArgs e) {
+            base.OnResize(e);
+            Arrange();
+        }
+
+        public void Arrange() {
+            if (!Controls.ContainsKey("Dismiss")) return;
+            float scale = Font.Size / (40f / 3);
+            Func<int, int> px = v => (int)Math.Round(v * scale);
+            int x = px(18), w = ClientSize.Width, h = ClientSize.Height;
+            int rowTop = px(w < px(470) ? 166 : 146);
+            Controls["GalleryHeading"].SetBounds(x,px(10),w-2*x,px(36));
+            Controls["Explanation"].SetBounds(x,px(50),w-2*x,rowTop-px(102));
+            Controls["AddThemes"].SetBounds(x,rowTop-px(44),px(128),px(34));
+            Controls["ExportAll"].SetBounds(x+px(138),rowTop-px(44),px(124),px(34));
+            Controls["Dismiss"].SetBounds(w-x-px(88),h-px(46),px(88),px(34));
+            int bottom = h-px(52);
+            bool pending = Confirming || Exporting;
+            var status = Controls["ThemeStatus"];
+            int statusHeight = pending ? px(64) : status.Text.Length == 0 ? 0 : px(58);
+            int buttonTop = bottom-px(Exporting ? 80 : 40);
+            Controls["ExportSeparate"].SetBounds(w-x-px(288),buttonTop+px(40),px(288),px(34));
+            Controls["CancelAction"].SetBounds(w-x-px(Exporting ? 288 : 180),buttonTop,px(78),px(34));
+            Controls["RemoveTheme"].SetBounds(w-x-px(94),buttonTop,px(94),px(34));
+            Controls["ExportSingle"].SetBounds(w-x-px(202),buttonTop,px(96),px(34));
+            Controls["ExportLinked"].SetBounds(w-x-px(98),buttonTop,px(98),px(34));
+            if (pending) bottom = buttonTop;
+            status.SetBounds(x,bottom-statusHeight,w-2*x,statusHeight);
+            var rows = (Panel)Controls["MyThemes"];
+            rows.SuspendLayout();
+            try {
+                int old = -rows.AutoScrollPosition.Y;
+                rows.AutoScrollPosition = Point.Empty;
+                rows.SetBounds(x,rowTop,w-2*x,Math.Max(1,bottom-statusHeight-rowTop-px(4)));
+                int width = rows.Width-SystemInformation.VerticalScrollBarWidth-px(5);
+                bool stack = width < px(380);
+                int height = px(stack ? 98 : 62);
+                int y = 0;
+                foreach (Control row in rows.Controls) {
+                    row.SetBounds(0,y,width,height);
+                    int labelWidth = width-px(stack ? 22 : 208);
+                    row.Controls["Title"].SetBounds(px(10),px(8),labelWidth,px(22));
+                    row.Controls["Identifier"].SetBounds(px(10),px(30),labelWidth,px(22));
+                    row.Controls["RequestExport"].SetBounds(width-px(190),height-px(stack ? 42 : 47),px(86),px(32));
+                    row.Controls["RequestRemoval"].SetBounds(width-px(96),height-px(stack ? 42 : 47),px(86),px(32));
+                    y += height + px(6);
+                }
+                rows.AutoScrollMinSize = new Size(0, y);
+                rows.AutoScrollPosition = new Point(0,old);
+            } finally { rows.ResumeLayout(true); }
+            NativeTheme.FitWidth(rows);
+        }
+    }
+
+    // Preview state belongs to one open picker, independent of the saved preference.
+    public sealed class ThemeOption {
+        public readonly string Key, Name, Description, Mode;
+        public readonly Color[] Swatches;
+        public readonly System.Collections.IDictionary Roles;
+        public ThemeOption(string key, string name, string description, string mode, Color[] swatches,
+                           System.Collections.IDictionary roles) {
+            Key = key; Name = name; Description = description; Mode = mode; Swatches = swatches; Roles = roles;
+        }
+    }
+
     public sealed class ThemeList : Panel {
         public Color Edge { get; set; }
         public Color Card { get; set; }
         public Color Muted { get; set; }
         public Color Outline { get; set; }
         public int Columns { get; private set; }
-        public event EventHandler SelectedIndexChanged;
-        private int selected = -1;
-        private string prefix = "";
+        public int SelectedIndex { get; private set; }
+        public event EventHandler Apply;
+        private string selected, prefix = "";
+        private bool dark, arranging;
         private int lastKey;
-        private bool arranging;
+        private readonly ToolTip tips = new ToolTip();
 
         public ThemeList() {
             AutoScroll = true;
@@ -385,29 +613,83 @@ namespace WatchdogAppearance {
             AccessibleRole = AccessibleRole.Grouping;
         }
 
-        public int SelectedIndex {
-            get { return selected; }
-            set {
-                if (value == selected || value < -1 || value >= Controls.Count) return;
-                selected = value;
-                foreach (ThemeCard card in Controls) {
-                    card.Checked = card.TabIndex == selected;
-                    card.TabStop = card.TabIndex == Math.Max(0, selected);
+        protected override void Dispose(bool disposing) {
+            if (disposing) tips.Dispose();
+            base.Dispose(disposing);
+        }
+
+        // A management operation may replace the collection while previews are open.
+        public void Populate(ThemeOption[] options, string[] partners, bool appDark, string key) {
+            var overrides = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (dark == appDark)
+                foreach (ThemeCard card in Controls)
+                    if (card.Alternate != null && card.Current.Mode != (appDark ? "Dark" : "Light"))
+                        overrides.Add(card.Current.Key);
+            var byKey = options.ToDictionary(o => o.Key, StringComparer.OrdinalIgnoreCase);
+            var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            prefix = "";
+            dark = appDark;
+            selected = key;
+            tips.RemoveAll();
+            SuspendLayout();
+            try {
+                while (Controls.Count > 0) Controls[Controls.Count-1].Dispose();
+                for (int i = 0; i < options.Length; i++) {
+                    var current = options[i];
+                    if (!shown.Add(current.Key)) continue;
+                    ThemeOption alternate = null;
+                    if (!String.IsNullOrEmpty(partners[i]) && byKey.TryGetValue(partners[i], out alternate)) {
+                        shown.Add(alternate.Key);
+                        if ((current.Mode == "Dark") != dark) {
+                            var temp = current; current = alternate; alternate = temp;
+                        }
+                        if (overrides.Contains(alternate.Key)) {
+                            var temp = current; current = alternate; alternate = temp;
+                        }
+                    }
+                    var card = new ThemeCard(current, alternate, i, tips);
+                    card.Click += delegate { Choose(card.TabIndex); };
+                    Controls.Add(card);
                 }
-                if (value >= 0 && IsHandleCreated) ScrollControlIntoView(Controls[value]);
-                if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
+                SortCards();
+            } finally { ResumeLayout(true); }
+            Reflow();
+        }
+
+        public void FollowMode(bool appDark, string key) {
+            selected = key;
+            if (dark != appDark) {
+                dark = appDark;
+                foreach (ThemeCard card in Controls)
+                    if (card.Alternate != null && (card.Current.Mode == "Dark") != dark) card.Swap();
+                SortCards();
+                Reflow();
+            } else CheckSelection();
+        }
+
+        private void CheckSelection() {
+            SelectedIndex = -1;
+            foreach (ThemeCard card in Controls) {
+                card.Checked = String.Equals(card.Current.Key, selected, StringComparison.OrdinalIgnoreCase);
+                if (card.Checked) SelectedIndex = card.TabIndex;
             }
         }
 
-        public void AddOption(string name, Color[] swatches, string kind, string description,
-                              System.Collections.IDictionary roles) {
-            int index = Controls.Count;
-            var card = new ThemeCard(swatches, kind, description, roles) {
-                Text = name, AccessibleName = name, AccessibleDescription = kind + ". " + description,
-                TabIndex = index, TabStop = index == 0, AutoCheck = false, Cursor = Cursors.Hand
-            };
-            card.Click += delegate { Choose(index); };
-            Controls.Add(card);
+        private void SortCards() {
+            var sorted = Controls.Cast<ThemeCard>().OrderBy(c => c.LibraryIndex != 0)
+                .ThenBy(c => c.Text, StringComparer.CurrentCultureIgnoreCase).ThenBy(c => c.LibraryIndex).ToArray();
+            for (int i = 0; i < sorted.Length; i++) {
+                sorted[i].TabIndex = i;
+                if (Controls[i] != sorted[i]) Controls.SetChildIndex(sorted[i], i);
+            }
+            CheckSelection();
+        }
+
+        internal void Preview(ThemeCard card) {
+            card.Swap();
+            SortCards();
+            Reflow();
+            ScrollControlIntoView(card);
         }
 
         protected override void OnSizeChanged(EventArgs e) {
@@ -418,13 +700,6 @@ namespace WatchdogAppearance {
         protected override void OnFontChanged(EventArgs e) {
             base.OnFontChanged(e);
             Reflow();
-        }
-
-        public void ClearOptions() {
-            selected = -1;
-            prefix = "";
-            AutoScrollPosition = Point.Empty;
-            while (Controls.Count > 0) Controls[Controls.Count-1].Dispose();
         }
 
         public void Reflow() {
@@ -452,9 +727,13 @@ namespace WatchdogAppearance {
                     }
                     top += height + gap;
                 }
-                AutoScrollMinSize = new Size(width, top-gap);
-            } finally { ResumeLayout(true); PerformLayout(); arranging = false; }
-            if (selected >= 0 && IsHandleCreated) ScrollControlIntoView(Controls[selected]);
+                AutoScrollMinSize = new Size(0, top-gap);
+            } finally { ResumeLayout(true); PerformLayout(); NativeTheme.FitWidth(this); arranging = false; }
+            if (IsHandleCreated) {
+                var focused = Controls.Cast<Control>().FirstOrDefault(c => c.ContainsFocus);
+                if (focused != null) ScrollControlIntoView(focused);
+                else if (SelectedIndex >= 0) ScrollControlIntoView(Controls[SelectedIndex]);
+            }
         }
 
         internal bool Navigate(int current, Keys key) {
@@ -467,7 +746,10 @@ namespace WatchdogAppearance {
                 case Keys.Left: next = current-1; break;
                 case Keys.Right: next = current+1; break;
                 case Keys.Up: next = current-step; break;
-                case Keys.Down: next = current == 0 ? 1 : current+step; break;
+                case Keys.Down:
+                    next = current == 0 ? 1 : (current-1)/step == (last-1)/step ? current : current+step;
+                    break;
+                case Keys.Enter: case Keys.Space: next = current; break;
                 case Keys.PageUp: next = current-page; break;
                 case Keys.PageDown: next = current+page; break;
                 default: return false;
@@ -477,8 +759,10 @@ namespace WatchdogAppearance {
         }
 
         private void Choose(int index) {
-            Controls[index].Focus();
-            SelectedIndex = index;
+            var card = (ThemeCard)Controls[index];
+            card.Focus();
+            if (Apply != null) Apply(card, EventArgs.Empty);
+            if (!card.IsDisposed) ScrollControlIntoView(card);
         }
 
         internal void Search(int current, char letter) {
@@ -499,9 +783,15 @@ namespace WatchdogAppearance {
     }
 
     public sealed class ThemeCard : RadioButton {
-        private readonly Color[] swatches;
-        private readonly string kind, description;
-        private readonly System.Collections.IDictionary roles;
+        public readonly int LibraryIndex;
+        public ThemeOption Current { get; private set; }
+        public ThemeOption Alternate { get; private set; }
+        public Button Toggle { get; private set; }
+        private readonly ToolTip tips;
+        private Color[] swatches { get { return Current.Swatches; } }
+        private string kind { get { return Current.Mode; } }
+        private string description { get { return Current.Description; } }
+        private Color Role(string role) { return (Color)Current.Roles[role]; }
         private bool hover;
         private ThemeList Gallery { get { return (ThemeList)Parent; } }
         private float ScaleFactor { get { return Font.Size / (40f / 3); } }
@@ -510,13 +800,49 @@ namespace WatchdogAppearance {
             TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
         private const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-        public ThemeCard(Color[] colors, string appearance, string detail, System.Collections.IDictionary palette) {
-            swatches = colors;
-            kind = appearance;
-            description = detail;
-            roles = palette;
-            AutoSize = false;
+        public ThemeCard(ThemeOption current, ThemeOption alternate, int index, ToolTip toolTips) {
+            AutoSize = AutoCheck = false;
+            TabStop = true;
+            Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            LibraryIndex = index;
+            tips = toolTips;
+            Current = current;
+            Alternate = alternate;
+            if (alternate != null) {
+                Toggle = new Button { Name = "PreviewMode", TabStop = true, FlatStyle = FlatStyle.Flat };
+                Toggle.Click += delegate { Gallery.Preview(this); };
+                Controls.Add(Toggle);
+            }
+            Render();
+        }
+
+        internal void Swap() {
+            var old = Current;
+            Current = Alternate;
+            Alternate = old;
+            Render();
+        }
+
+        private void Render() {
+            Text = Current.Name;
+            AccessibleName = kind.Length == 0 ? Text : Text + ", " + kind;
+            AccessibleDescription = description;
+            tips.SetToolTip(this, AccessibleName + (String.IsNullOrEmpty(description) ? "" : "\n" + description));
+            if (Toggle != null) {
+                Toggle.Text = kind;
+                Toggle.ShowSun = kind == "Light";
+                Toggle.AccessibleName = "Preview " + Alternate.Name + " (" + Alternate.Mode + "). Select the card to apply it.";
+                tips.SetToolTip(Toggle, Toggle.AccessibleName);
+                Toggle.Invalidate();
+            }
+            Invalidate();
+        }
+
+        protected override void OnLayout(LayoutEventArgs e) {
+            base.OnLayout(e);
+            if (Toggle != null)
+                Toggle.SetBounds(Width-Px(122), PreviewHeight(Width)+Px(42), Px(78), Px(28));
         }
 
         // RadioButton can fire Click when it receives focus. In a manual
@@ -533,6 +859,13 @@ namespace WatchdogAppearance {
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            // Commands from the nested preview button bubble through this
+            // radio button. Space and Enter there must only change the sample.
+            if (Toggle != null && msg.HWnd == Toggle.Handle) {
+                if (keyData != Keys.Space && keyData != Keys.Enter) return base.ProcessCmdKey(ref msg, keyData);
+                Toggle.PerformClick();
+                return true;
+            }
             return Gallery.Navigate(TabIndex, keyData) || base.ProcessCmdKey(ref msg, keyData);
         }
 
@@ -547,11 +880,11 @@ namespace WatchdogAppearance {
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
 
-        private int PreviewHeight(int width) { return Math.Min(Px(158), (int)Math.Round((width-Px(24)) * .4)); }
+        private int PreviewHeight(int width) { return Math.Max(1,(int)Math.Round((width-Px(24)) * 116 / 288.0)); }
         internal int CardHeight(int width) {
             int textHeight = TextRenderer.MeasureText(description, Font,
                 new Size(Math.Max(1,width-Px(26)), Int32.MaxValue), Wrap).Height;
-            return PreviewHeight(width) + Px(84) + Math.Max(Px(38), textHeight);
+            return PreviewHeight(width) + Px(86) + Math.Min(Px(38), Math.Max(Px(19), textHeight));
         }
 
         private static void Round(Graphics g, Rectangle rect, int radius, Color fill, Color edge, float width) {
@@ -594,7 +927,7 @@ namespace WatchdogAppearance {
                         Width-left-Px(42), stack ? Px(44) : Height), muted, stack ? Wrap : Line);
                 } else {
                     int w = Width-2*x, h = PreviewHeight(Width);
-                    if (!SystemInformation.HighContrast) {
+                    {
                         DrawPreview(g, new Rectangle(x, x, w, h));
                         for (int i=0; i<5; i++) {
                             int a = (w+Px(3))*i/5, b = (w+Px(3))*(i+1)/5;
@@ -603,18 +936,20 @@ namespace WatchdogAppearance {
                         }
                     }
                     y = x+h+Px(44);
-                    int badge = Px(kind == "Light" ? 39 : 37);
+                    int badge = Toggle != null ? Px(78) : Px(kind == "Light" ? 39 : 37);
                     int measured = TextRenderer.MeasureText(g, Text, bold, new Size(Int32.MaxValue, Int32.MaxValue),
                         TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
                     int title = Math.Min(Width-x-badge-Px(53), measured + Px(2));
                     TextRenderer.DrawText(g, Text, bold, new Rectangle(x,y-Px(12),title,Px(24)), ink, Line);
-                    Rectangle tag = new Rectangle(x+title+Px(8), y-Px(10), badge, Px(20));
-                    Round(g, tag, Px(4), gallery.BackColor, gallery.Outline, ScaleFactor);
-                    using (var small = new Font(Font.FontFamily, 12*ScaleFactor, GraphicsUnit.Pixel))
-                        TextRenderer.DrawText(g, kind, small, tag, NativeTheme.Readable(gallery.BackColor, muted, ink, 4.5),
-                            Line | TextFormatFlags.HorizontalCenter);
+                    if (Toggle == null) {
+                        Rectangle tag = new Rectangle(x+title+Px(8), y-Px(10), badge, Px(20));
+                        Round(g, tag, Px(4), gallery.BackColor, gallery.Outline, ScaleFactor);
+                        using (var small = new Font(Font.FontFamily, 12*ScaleFactor, GraphicsUnit.Pixel))
+                            TextRenderer.DrawText(g, kind, small, tag, NativeTheme.Readable(gallery.BackColor, muted, ink, 4.5),
+                                Line | TextFormatFlags.HorizontalCenter);
+                    }
                     TextRenderer.DrawText(g, description, Font,
-                        new Rectangle(x,y+Px(14),w,Height-y-Px(18)), muted, Wrap);
+                        new Rectangle(x,y+Px(14),w,Height-y-Px(18)), muted, Wrap | TextFormatFlags.EndEllipsis);
                 }
             }
             int cx = Width-Px(24), radius = Px(10);
@@ -631,60 +966,72 @@ namespace WatchdogAppearance {
                 ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(r,-Px(5),-Px(5)), ink, gallery.Card);
         }
 
-        // A small, static Monitoring page. No host, application or log is read from the profile.
+        // Fixed gallery sample. Only raw palette values enter the illustration.
         private void DrawPreview(Graphics g, Rectangle frame) {
             float unit = frame.Height / 116f;
             Func<int,int> u = n => (int)Math.Round(n*unit);
-            int x = frame.X, y = frame.Y, w = frame.Width, mid = x+w/2;
-            Color surface = (Color)roles["surface"], ink = (Color)roles["primaryText"];
-            Color action = (Color)roles["primaryAction"], onAction = (Color)roles["onPrimaryAction"];
-            Color field = (Color)roles["inputBackground"], input = (Color)roles["inputText"];
-            Color edge = (Color)roles["controlBorder"];
-            Color accent = NativeTheme.Readable(surface, action, ink, 4.5);
-            Round(g, frame, u(6), surface, edge, unit);
-            using (var strong = new Font(Font.FontFamily, 11.5f*unit, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var label = new Font(Font.FontFamily, 10*unit, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var small = new Font(Font.FontFamily, 10*unit, GraphicsUnit.Pixel))
-            using (var pen = new Pen(accent, 1.2f*unit)) {
-                // Network tree and title.
-                g.DrawRectangle(pen,x+u(12),y+u(6),u(5),u(4));
-                g.DrawLine(pen,x+u(14),y+u(10),x+u(14),y+u(13));
-                g.DrawLine(pen,x+u(10),y+u(13),x+u(19),y+u(13));
-                g.DrawRectangle(pen,x+u(8),y+u(14),u(5),u(4));
-                g.DrawRectangle(pen,x+u(16),y+u(14),u(5),u(4));
-                TextRenderer.DrawText(g,"JAM Network Watchdog",strong,new Rectangle(x+u(26),y+u(2),w-u(78),u(19)),ink,Line);
-                for (int i=0; i<5; i++)
-                    using (var b = new SolidBrush(swatches[i]))
-                        g.FillEllipse(b, frame.Right-u(44-i*7),y+u(9),u(6),u(6));
-
-                string[] tabs = { "Monitoring", "Failure", "Recovery", "History" };
+            Func<int,int,int,int,Rectangle> rect = (x,y,w,h) =>
+                new Rectangle(frame.X+u(x), frame.Y+u(y), u(w), u(h));
+            using (var bold = new Font(Font.FontFamily, 12*unit, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var small = new Font(Font.FontFamily, 10*unit, GraphicsUnit.Pixel)) {
+                Round(g,frame,u(6),Role("appBackground"),Role("controlBorder"),unit);
+                Round(g,rect(1,1,72,114),u(5),Role("navigationBackground"),Role("navigationBackground"),unit);
                 var center = Line | TextFormatFlags.HorizontalCenter;
-                int tabWidth = (w-u(16))/tabs.Length;
-                for (int i=0; i<tabs.Length; i++) {
-                    Rectangle tab = new Rectangle(x+u(8)+i*tabWidth,y+u(23),tabWidth,u(18));
-                    Round(g,tab,u(3),i==0 ? action : surface,accent,unit);
-                    TextRenderer.DrawText(g,tabs[i],label,tab,i==0 ? onAction : accent,center);
-                }
-                int left = x+u(8), right = mid+u(7), col = w/2-u(15);
-                TextRenderer.DrawText(g,"Hosts",strong,new Rectangle(left,y+u(43),col,u(17)),accent,Line);
-                TextRenderer.DrawText(g,"Failure rule",strong,new Rectangle(right,y+u(43),col,u(17)),accent,Line);
-                Round(g,new Rectangle(left,y+u(61),col,u(27)),u(3),field,edge,unit);
-                TextRenderer.DrawText(g,"router.example",small,new Rectangle(left+u(5),y+u(62),col-u(8),u(12)),input,Line);
-                TextRenderer.DrawText(g,"printer.example",small,new Rectangle(left+u(5),y+u(74),col-u(8),u(12)),input,Line);
-                Rectangle test = new Rectangle(left,y+u(92),u(62),u(17));
-                Round(g,test,u(3),surface,accent,unit);
-                TextRenderer.DrawText(g,"Test hosts",label,test,accent,center);
-                TextRenderer.DrawText(g,"2 replies",small,new Rectangle(test.Right+u(6),test.Y,col-u(68),test.Height),ink,Line);
-                Round(g,new Rectangle(right,y+u(61),col,u(20)),u(3),field,edge,unit);
-                TextRenderer.DrawText(g,"Any monitored host",small,new Rectangle(right+u(5),y+u(61),col-u(21),u(20)),input,Line);
-                pen.Color = input;
-                int arrow = right+col-u(9);
-                g.DrawLines(pen,new []{new Point(arrow-u(3),y+u(69)),new Point(arrow,y+u(72)),new Point(arrow+u(3),y+u(69))});
-                TextRenderer.DrawText(g,"Misses per host",small,new Rectangle(right,y+u(89),col-u(36),u(20)),ink,Line);
-                Rectangle value = new Rectangle(right+col-u(32),y+u(89),u(32),u(20));
-                Round(g,value,u(3),field,edge,unit);
-                TextRenderer.DrawText(g,"5",label,value,input,center);
+                Color nav = Role("navigationText");
+                TextRenderer.DrawText(g,"Gallery",bold,rect(9,6,60,18),nav,Line);
+                TextRenderer.DrawText(g,"Library",small,rect(10,32,58,16),nav,Line);
+                Round(g,rect(5,54,63,20),u(3),Role("selectedBackground"),Role("selectedBackground"),unit);
+                TextRenderer.DrawText(g,"Albums",small,rect(10,54,55,20),Role("selectedForeground"),Line);
+                TextRenderer.DrawText(g,"Favorites",small,rect(10,80,58,16),nav,Line);
+                TextRenderer.DrawText(g,"Edit album",bold,rect(81,5,124,18),Role("primaryText"),Line);
+                Round(g,rect(219,5,60,18),u(8),Role("successBackground"),Role("successBackground"),unit);
+                TextRenderer.DrawText(g,"\u2713  Synced",small,rect(219,5,60,18),Role("successForeground"),center);
+                Round(g,rect(80,28,200,82),u(4),Role("surface"),Role("decorativeBorder"),unit);
+                DrawLandscape(g, rect(85,33,89,72));
+                TextRenderer.DrawText(g,"Album name",small,rect(181,35,94,14),Role("secondaryText"),Line);
+                Round(g,rect(181,52,94,20),u(3),Role("inputBackground"),Role("inputBorder"),unit);
+                TextRenderer.DrawText(g,"Weekend away",small,rect(185,52,87,20),Role("inputText"),Line);
+                Round(g,rect(186,81,46,20),u(3),Role("secondaryAction"),Role("controlBorder"),unit);
+                TextRenderer.DrawText(g,"Cancel",small,rect(186,81,46,20),Role("onSecondaryAction"),center);
+                Round(g,rect(236,81,39,20),u(3),Role("primaryAction"),Role("primaryAction"),unit);
+                TextRenderer.DrawText(g,"Save",small,rect(236,81,39,20),Role("onPrimaryAction"),center);
             }
+        }
+
+        private void DrawLandscape(Graphics g, Rectangle frame) {
+            var state = g.Save();
+            g.SetClip(frame);
+            g.TranslateTransform(frame.Left, frame.Top);
+            g.ScaleTransform(frame.Width / 90f, frame.Height / 72f);
+            var sky = new Rectangle(0,0,90,50);
+            var lake = new Rectangle(0,49,90,24);
+            using (var dusk = new LinearGradientBrush(sky,Role("alternateSurface"),swatches[3],90f))
+            using (var water = new LinearGradientBrush(lake,swatches[3],swatches[4],90f))
+            using (var brush = new SolidBrush(Role("graphicAccent"))) {
+                g.FillRectangle(dusk, sky);
+                g.FillEllipse(brush, 51,11,21,21);
+                brush.Color = swatches[4];
+                g.FillPolygon(brush,new[] {new Point(0,42),new Point(23,28),new Point(48,38),
+                    new Point(73,22),new Point(87,32),new Point(90,29),new Point(90,51),new Point(0,51)});
+                brush.Color = swatches[1];
+                g.FillPolygon(brush,new[] {new Point(0,36),new Point(12,33),new Point(32,13),
+                    new Point(47,32),new Point(55,29),new Point(84,51),new Point(0,51)});
+                brush.Color = Role("primaryText");
+                g.FillPolygon(brush,new[] {new Point(19,26),new Point(32,13),new Point(45,30),
+                    new Point(36,24),new Point(32,28),new Point(30,21)});
+                g.FillRectangle(water, lake);
+                var random = new Random(1945);
+                for (int i=0; i<80; i++) {
+                    brush.Color = i < 12 ? Role("graphicAccent") : Color.FromArgb(100, swatches[0]);
+                    g.FillRectangle(brush, i < 12 ? random.Next(56,63) : random.Next(90), random.Next(50,72), random.Next(1,9), 1);
+                }
+                brush.Color = swatches[1];
+                for (int i=0; i<28; i++) {
+                    int x = i%2 == 0 ? i : 90-i, y = 68 + i/4;
+                    g.FillPolygon(brush,new[] {new Point(x-5,y),new Point(x,y-random.Next(9,22)),new Point(x+5,y)});
+                }
+            }
+            g.Restore(state);
         }
     }
 
@@ -772,6 +1119,11 @@ namespace WatchdogAppearance {
             Color ink = !Enabled ? DisabledInk : hot && !stateInk.IsEmpty ? stateInk : ForeColor;
             if (Name == "ThemePickerButton") DrawPalette(e.Graphics, area, ink);
             else if (Name == "ModeButton") DrawMode(e.Graphics, area, ink, ShowSun);
+            else if (Name == "PreviewMode") {
+                DrawMode(e.Graphics, new Rectangle(0, 0, Height, Height), ink, ShowSun);
+                TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(Height,0,Width-Height,Height), ink,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            }
             else TextRenderer.DrawText(e.Graphics, Text, Font, area, ink,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             if (Focused && ShowFocusCues)
@@ -826,6 +1178,14 @@ namespace WatchdogAppearance {
                 if (Name == "Complete")
                     TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(Height, 0, Width - Height, Height),
                         ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                return;
+            }
+            if (Name == "Title" || Name == "Identifier") {
+                using (var font = Name == "Title" ? new Font(Font, FontStyle.Bold) :
+                    new Font(Font.FontFamily, Font.Size*.9f, GraphicsUnit.Pixel))
+                    TextRenderer.DrawText(e.Graphics, Text, font, ClientRectangle, Enabled ? ForeColor : DisabledInk,
+                        TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine |
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
                 return;
             }
             if (Enabled || DisabledInk.IsEmpty) {

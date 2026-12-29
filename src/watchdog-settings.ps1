@@ -37,14 +37,7 @@ if (!$firstEditor) {
     return
 }
 
-$themeLibraryPath = Join-Path $watchdogDirectory 'themes.local.json'
 Initialize-ThemeLibrary
-$appearancePath = Join-Path $watchdogDirectory 'appearance.txt'
-$savedMode = Get-Content -LiteralPath $appearancePath -Raw -ErrorAction SilentlyContinue
-$script:preferredMode = "$savedMode".Trim()
-if ($script:preferredMode -notin 'Light', 'Dark' -and !$script:palettes.Contains($script:preferredMode)) {
-    $script:preferredMode = 'System'
-}
 
 $previousDpiContext = [WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
 $form = [Windows.Forms.Form]@{
@@ -125,13 +118,9 @@ $paletteButton.Add_Click({ Show-WatchdogPalettes })
 $modeButton = Add-Button $form '' 890 10 50
 $modeButton.Name = 'ModeButton'
 $paletteButton.Height = $modeButton.Height = 34
-$modeButton.Add_Click({
-    $theme = Get-WindowsAppearance
-    if ($theme.Contrast) { Set-WatchdogAppearance 'System'; return }
-    # Switching back to the Windows app mode also restores live system updates.
-    $nextMode = if ($theme.Dark -ne $theme.WindowsDark) { 'System' }
-        elseif ($theme.Dark) { 'Light' } else { 'Dark' }
-    Set-WatchdogAppearance $nextMode
+$modeButton.Add_Click({ Switch-WatchdogAppearance ([bool]([Windows.Forms.Control]::ModifierKeys -band [Windows.Forms.Keys]::Shift)) })
+$modeButton.Add_MouseDown({
+    if ($_.Button -eq 'Right') { Switch-WatchdogAppearance $true }
 })
 $tabs = [WatchdogAppearance.Tabs]@{
     Location = [Drawing.Point]::new(4, 54)

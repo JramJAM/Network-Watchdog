@@ -12,7 +12,7 @@ gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
-from widgets import ActionList, Appearance, button, column, dialog, label, notice, row, scroll, text_view
+from widgets import ActionList, Appearance, add_shade, button, column, dialog, label, notice, row, scroll, text_view
 
 
 TITLE = 'JAM Network Watchdog Settings'
@@ -60,6 +60,7 @@ class Settings(Gtk.ApplicationWindow):
         corner.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         corner.connect('button-press-event', self.license)
         overlay.add_overlay(corner)
+        add_shade(self, overlay)
         title = label(TITLE, True)
         title.set_hexpand(True)
         mark = Gtk.Image.new_from_icon_name('network-wired-symbolic', Gtk.IconSize.LARGE_TOOLBAR)

@@ -103,42 +103,27 @@ Never use credentials in examples or include settings files in a build.
 
 ## Settings colors
 
-The palette button sits immediately left of the sun/moon control at the top
-right of Settings. **Color themes** lists System Default first, then one
-card per palette with its name, appearance, description and five swatches.
-Click a card or use arrow keys, Home or End to apply and save it immediately.
-Done and Escape close the picker and retain the current choice.
+Both editors use the checked-in JAM Themes asset, the shared C# reader
+and the PowerShell library. The versioned local library and preference
+leave older imports and settings available to earlier copies. Keep both
+in the private profile. A list of previously offered IDs prevents removed
+variants from reappearing. Never store theme data in the monitor.
 
-The sun indicates the current light appearance and the moon indicates dark,
-including custom palettes. The tooltip names the opposite mode. Click to
-switch to that mode. The app remembers the override or resumes following
-Windows when the new mode matches Windows. During high contrast, the button
-clears overrides without changing the system contrast colors.
+Check the palette button beside the sun or moon. The picker starts with
+System Default, then one card per reciprocal light/dark pair and one per
+unlinked theme. Check that previews follow mode changes, that previewing
+alone leaves the selection unchanged and that applying a version persists.
+Resize to three, two and one column. Check Tab, Space, Enter, arrows, Home,
+End, Escape and return of focus. Check both toolbar reset gestures, large
+text and contrast mode without changing the real desktop.
 
-Check the resizable picker at default and enlarged text sizes. Resize from
-three columns to two and one. Check that Done stays visible and arrow keys,
-Home and End select and scroll to the expected card. Start with a
-light palette and close with Done, then repeat with a dark palette and Escape.
-Both should retain the selection and return focus to the palette button.
-Before and after toggling, check the current icon, the next action and the
-saved preference. Reopen to confirm that the appearance was restored.
-
-Windows contrast themes take priority. The standalone monitor needs no
-catalog.
-
-New profiles have System Default and no custom themes. Choose **Add/Remove
-Themes** to the left of **Done**. Use **Add from JSON** for one or more
-version 2 theme files or collections. Each theme needs a unique lowercase
-ID, a name, a light or dark appearance, five hex colors and the color roles
-used by Settings. See the generated examples in `tests/Palette.ps1`.
-To replace an existing ID, remove its entry before importing the replacement.
-
-Choose **Remove selected** to remove entries, then **Save changes** to
-apply the list. Cancel discards pending changes. Removing the active theme
-restores System Default. Check that switching back to an empty library
-works, the original files remain unchanged and reopening restores the saved
-list. Keep `themes.local.json` in the NetworkWatchdog profile, outside Git
-and portable builds. Run the palette and portable checks before committing.
+Use Add/remove themes to import a standalone theme and a collection.
+Check case-insensitive duplicate handling, removal confirmation, automatic
+fallback after removing the active theme and restoration of the other half
+of a pair. Check single, paired, separate and whole collection exports with new files.
+Keep imported originals unchanged. Exercise unreadable and externally
+changed files in a disposable profile. Run ThemeLibrary, Palette and the
+portable checks before committing.
 
 ## Build and check a portable copy
 

@@ -39,6 +39,8 @@ $files = [ordered]@{
     'src/watchdog-theme.cs' = 'app/watchdog-theme.cs'
     'src/watchdog-palettes.ps1' = 'app/watchdog-palettes.ps1'
     'src/watchdog-theme-library.ps1' = 'app/watchdog-theme-library.ps1'
+    'src/watchdog-theme-file.cs' = 'app/watchdog-theme-file.cs'
+    'assets/JAM Themes.json' = 'app/assets/JAM Themes.json'
     'LICENSE' = 'app/LICENSE'
     'README.md' = 'app/README.md'
 }

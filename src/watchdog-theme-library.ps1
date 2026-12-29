@@ -1,192 +1,101 @@
 # SPDX-FileCopyrightText: 2026 JramJAM
 # SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
-# Only copy the theme data the editor uses. Never write to an imported file.
-function ConvertFrom-WatchdogThemeJson([string]$text) {
-    $document = ConvertFrom-Json -InputObject $text -ErrorAction Stop
-    if ($document -isnot [pscustomobject] -or $document.schemaVersion -ne 2) { throw 'Expected a version 2 theme or collection.' }
-    $items = if ($document.PSObject.Properties['themes']) {
-        if ($document.themes -isnot [array]) { throw 'Invalid theme collection.' }
-        $document.themes
-    } else { $document }
-    $result = [ordered]@{}
-    foreach ($item in $items) {
-        $id = $item.id
-        if ($id -isnot [string] -or $id -cnotmatch '^[a-z0-9]+(-[a-z0-9]+)*\z' -or
-            $id -in 'light','dark','system' -or $result.Contains($id) -or $item.schemaVersion -ne 2 -or
-            $item.name -isnot [string] -or !$item.name.Trim() -or $item.name -match '[\r\n]' -or
-            ($null -ne $item.description -and $item.description -isnot [string]) -or
-            $item.appearance -isnot [string] -or $item.appearance -notin 'light','dark' -or
-            $item.swatches -isnot [pscustomobject] -or $item.roles -isnot [pscustomobject]) {
-            throw 'Invalid or duplicate theme.'
-        }
-        $swatches = [ordered]@{}
-        foreach ($color in $item.swatches.PSObject.Properties) {
-            if ($color.Value -isnot [string] -or $color.Value -notmatch '^#[a-f0-9]{6}\z') { throw 'Invalid swatch.' }
-            $swatches[$color.Name] = [Drawing.ColorTranslator]::FromHtml($color.Value)
-        }
-        if ($swatches.psbase.Count -ne 5) { throw 'Expected five colors.' }
+if (!('WatchdogAppearance.ThemeCollection' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'watchdog-theme-file.cs')
+}
+
+function Update-ThemeViews {
+    $script:palettes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $script:themeCollection.Views()) {
         $roles = @{}
-        foreach ($entry in $item.roles.PSObject.Properties) {
-            if ($entry.Value -isnot [string] -or !$swatches.Contains($entry.Value)) { throw 'Unknown swatch.' }
-            $roles[$entry.Name] = $swatches[$entry.Value]
+        $swatches = @{}
+        foreach ($key in 's1','s2','s3','s4','s5') {
+            $swatches[$key] = [Drawing.ColorTranslator]::FromHtml($item.swatches[$key])
         }
-        foreach ($role in 'appBackground','secondaryText','selectedBorder','surface','primaryText','controlBorder','inputBackground','inputText',
-            'primaryAction','onPrimaryAction','focusIndicator','disabledText','selectedBackground',
-            'selectedForeground','primaryHover','onPrimaryHover','primaryPressed','onPrimaryPressed') {
-            if (!$roles[$role]) { throw 'Missing theme role.' }
+        foreach ($role in [WatchdogAppearance.ThemeCollection]::Roles) {
+            $roles[$role] = $swatches[$item.roles[$role]]
         }
-        $result[$id] = @{
-            Name = $item.name.Trim(); Description = [string]$item.description; Dark = $item.appearance -eq 'dark'
-            Swatches = [Drawing.Color[]]@($swatches.psbase.Values); Roles = $roles
-            Source = [ordered]@{
-                schemaVersion = 2; id = $id; name = $item.name.Trim(); description = [string]$item.description
-                appearance = $item.appearance; swatches = $item.swatches; roles = $item.roles
-            }
+        $script:palettes['theme:' + $item.id] = @{
+            Name = $item.name; Description = $item.description; Dark = $item.appearance -ceq 'dark'
+            Swatches = [Drawing.Color[]]$swatches['s1','s2','s3','s4','s5']; Roles = $roles
+            Partner = $item.partnerKey; ScrimOpacity = $item.scrimOpacity; Source = $item
         }
     }
-    return $result
 }
 
-function Get-ThemeLibraryText {
-    try { return [IO.File]::ReadAllText($themeLibraryPath) }
-    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $null }
-}
-
-function Initialize-ThemeLibrary {
+function Initialize-ThemeLibrary([switch]$ReadOnly) {
+    # The v1 paths are the migration boundary. Never read old custom palettes or
+    # modify themes.local.json and appearance.txt (also used by older copies).
+    $script:themeLibraryPath = Join-Path $watchdogDirectory 'color-themes-v1.local.json'
+    $script:appearancePath = Join-Path $watchdogDirectory 'appearance-v1.local.txt'
+    $base = if ((Split-Path -Leaf $PSScriptRoot) -ceq 'src') { Split-Path -Parent $PSScriptRoot } else { $PSScriptRoot }
+    $bundled = Join-Path $base 'assets/JAM Themes.json'
     $script:palettes = [ordered]@{}
+    $script:themeCollection = $null
     $script:libraryError = $false
+    $script:libraryWarning = ''
+    $script:preferredMode = 'System'
     try {
-        $script:libraryText = Get-ThemeLibraryText
-        if ($null -ne $script:libraryText) {
-            $script:palettes = ConvertFrom-WatchdogThemeJson $script:libraryText
-        }
-    } catch { $script:libraryError = $true }
-}
-
-function Save-ThemeLibrary($themes) {
-    $data = [ordered]@{ schemaVersion = 2; themes = @($themes.psbase.Values | ForEach-Object { $_.Source }) }
-    $json = ConvertTo-Json -InputObject $data -Depth 6 -Compress
-    $verified = ConvertFrom-WatchdogThemeJson $json
-    if ($script:libraryError -or ![object]::Equals((Get-ThemeLibraryText), $script:libraryText)) {
-        throw 'The theme file changed or could not be read.'
-    }
-    Write-SettingsFile $themeLibraryPath $json
-    $script:libraryText = $json
-    $script:palettes = $verified
-}
-
-function Select-ThemeFiles($owner) {
-    $open = [Windows.Forms.OpenFileDialog]@{
-        Title = 'Add themes or collections'; Filter = 'JSON theme files (*.json)|*.json'
-        Multiselect = $true; RestoreDirectory = $true
+        $script:themeCollection = [WatchdogAppearance.ThemeCollection]::new($themeLibraryPath, $bundled, $ReadOnly.IsPresent)
+        Update-ThemeViews
+        $script:libraryWarning = [string]$script:themeCollection.Warning
+    } catch {
+        $script:libraryError = $true
+        $script:libraryWarning = 'Cannot load color themes. Check the bundled and local JSON files and reopen Settings.'
     }
     try {
-        if ($open.ShowDialog($owner) -eq 'OK') { $open.FileNames }
-    } finally { $open.Dispose() }
-}
-
-function Import-ThemeFiles($themes, [string[]]$paths) {
-    # Read and validate the entire selection before changing the pending list.
-    $newThemes = [ordered]@{}
-    $skipped = 0
-    foreach ($path in $paths) {
-        $incoming = ConvertFrom-WatchdogThemeJson ([IO.File]::ReadAllText($path))
-        if (!$incoming.psbase.Count) { throw 'Empty collection.' }
-        foreach ($id in $incoming.psbase.Keys) {
-            if ($themes.Contains($id) -or $newThemes.Contains($id)) { $skipped++; continue }
-            $newThemes[$id] = $incoming[$id]
+        $choice = 'System'
+        if ([IO.File]::Exists($appearancePath)) {
+            $choice = [IO.File]::ReadAllText($appearancePath)
+        } elseif (!$ReadOnly) {
+            $legacy = Join-Path $watchdogDirectory 'appearance.txt'
+            if ([IO.File]::Exists($legacy)) {
+                $old = [IO.File]::ReadAllText($legacy).Trim()
+                if ($old -cin 'Light','Dark') { $choice = $old }
+            }
+            if (!$script:libraryError) { Write-SettingsFile $appearancePath $choice }
         }
+        if ($choice -cin 'Light','Dark','System') { $script:preferredMode = $choice }
+        elseif ($script:palettes.Contains($choice)) { $script:preferredMode = 'theme:' + $script:palettes[$choice].Source.id }
+        elseif (!$script:libraryError) { $script:libraryWarning = 'The selected color theme is unavailable. Using System Default.' }
+    } catch {
+        if (!$script:libraryError) { $script:libraryWarning = 'Cannot read or save the appearance preference.' }
     }
-    foreach ($id in $newThemes.psbase.Keys) { $themes[$id] = $newThemes[$id] }
-    return $skipped
 }
 
-function Show-ThemeManager($owner) {
-    $pending = [ordered]@{}
-    foreach ($id in $script:palettes.psbase.Keys) { $pending[$id] = $script:palettes[$id] }
-    $manager = [Windows.Forms.Form]@{
-        Name = 'ThemeManager'; Text = 'Add/Remove Themes'; StartPosition = 'CenterParent'
-        FormBorderStyle = 'FixedDialog'; MinimizeBox = $false; MaximizeBox = $false
-        ClientSize = [Drawing.Size]::new(530, 410); AutoScaleMode = 'None'
-    }
+function Write-ThemePreference([string]$key) {
+    if ($script:palettes.Contains($key)) { $key = 'theme:' + $script:palettes[$key].Source.id }
+    elseif ($key -cnotin 'Light','Dark','System') { throw 'Unknown appearance.' }
+    $script:preferredMode = $key
     try {
-        [void](Add-Label $manager 'Add a JSON theme or collection. Removing a theme keeps the original file.' 18 14 494 40)
-        $entries = [Windows.Forms.ListBox]@{
-            Name = 'MyThemes'; AccessibleName = 'My themes'; SelectionMode = 'MultiExtended'
-            Location = [Drawing.Point]::new(18,58); Size = [Drawing.Size]::new(494,180)
-            IntegralHeight = $false; HorizontalScrollbar = $true
-        }
-        $manager.Controls.Add($entries)
-        $add = Add-Button $manager 'Add from JSON...' 18 250 150
-        $remove = Add-Button $manager 'Remove selected' 178 250 150
-        $status = Add-Label $manager '' 18 295 494 52
-        $status.Name = 'ThemeStatus'
-        $apply = Add-Button $manager 'Save changes' 266 360 136
-        $apply.Name = 'SaveThemes'
-        $cancel = Add-Button $manager 'Cancel' 412 360 100
-        $cancel.DialogResult = 'Cancel'
-        $manager.CancelButton = $cancel
-        Set-TabOrder @($entries,$add,$remove,$apply,$cancel)
+        Write-SettingsFile $appearancePath $key
+        if (!$script:libraryError) { $script:libraryWarning = [string]$script:themeCollection.Warning }
+    } catch {
+        if (!$script:libraryError) { $script:libraryWarning = 'Could not remember the appearance. It applies only to this session.' }
+    }
+}
 
-        function Update-ThemeEntries {
-            $entries.BeginUpdate()
-            try {
-                $entries.Items.Clear()
-                foreach ($id in $pending.psbase.Keys) {
-                    $theme = $pending[$id]
-                    $kind = if ($theme.Dark) { 'Dark' } else { 'Light' }
-                    [void]$entries.Items.Add("$($theme.Name)  ($kind)  -  $id")
-                }
-            } finally { $entries.EndUpdate() }
-            $remove.Enabled = $false
-            $status.Text = if ($script:palettes.Contains($script:preferredMode) -and !$pending.Contains($script:preferredMode)) {
-                'Saving will switch the active theme to System Default.'
-            } elseif (!$pending.psbase.Count) { 'No custom themes. Choose Add from JSON to get started.' }
-            else { 'Select one or more themes to remove. Use Ctrl or Shift to select several.' }
-        }
-        Update-ThemeEntries
-        $apply.Enabled = $false
-        $apply.Add_EnabledChanged({ $script:appearanceKey = ''; Update-WindowsAppearance })
-        $entries.Add_SelectedIndexChanged({ $remove.Enabled = $entries.SelectedIndices.Count -gt 0 })
-        $add.Add_Click({
-            $paths = @(Select-ThemeFiles $manager)
-            if (!$paths.Count) { return }
-            $before = $pending.psbase.Count
-            try { $skipped = Import-ThemeFiles $pending $paths }
-            catch {
-                $status.Text = 'Nothing added. Choose readable version 2 JSON files with five colors and valid theme roles.'
-                return
-            }
-            $added = $pending.psbase.Count - $before
-            if ($added) {
-                Update-ThemeEntries
-                $entries.TopIndex = $before
-                $apply.Enabled = $true
-            }
-            $status.Text = if ($added -eq 1) { 'Added 1 theme.' } else { "Added $added themes." }
-            if ($skipped) { $status.Text += " Skipped $skipped duplicate IDs. Remove a theme first to replace it." }
-        })
-        $remove.Add_Click({
-            $keys = @($pending.psbase.Keys)
-            foreach ($index in $entries.SelectedIndices) { $pending.Remove($keys[$index]) }
-            Update-ThemeEntries
-            $apply.Enabled = $true
-            $entries.Select()
-        })
-        $apply.Add_Click({
-            try { Save-ThemeLibrary $pending }
-            catch {
-                $status.Text = 'Could not save. Check folder permissions and reopen Settings if the theme file changed.'
-                return
-            }
-            $manager.DialogResult = 'OK'
-        })
-        if ($script:libraryError) {
-            $add.Enabled = $false
-            $status.Text = 'Cannot load themes. Repair or move %LOCALAPPDATA%\NetworkWatchdog\themes.local.json and reopen Settings.'
-        }
-        $manager.ActiveControl = if ($script:libraryError) { $cancel } elseif ($entries.Items.Count) { $entries } else { $add }
-        Initialize-DialogAppearance $manager
-        return $manager.ShowDialog($owner) -eq 'OK'
-    } finally { $manager.Dispose() }
+function Import-ThemeFiles([string[]]$paths) {
+    if ($script:libraryError) { throw 'Theme library unavailable.' }
+    $message = $script:themeCollection.Import($paths)
+    Update-ThemeViews
+    return $message
+}
+
+function Remove-Theme([string]$key) {
+    if ($script:libraryError -or !$script:palettes.Contains($key)) { throw 'Unknown theme.' }
+    $script:themeCollection.Remove($script:palettes[$key].Source.id)
+    Update-ThemeViews
+    if ([StringComparer]::OrdinalIgnoreCase.Equals($script:preferredMode, $key)) {
+        Write-ThemePreference 'System'
+        return 'Theme removed. System Default selected.'
+    }
+    return 'Theme removed.'
+}
+
+function Export-ThemeFile([string]$path, [string]$key, [string]$kind) {
+    if ($script:libraryError -or ($kind -cne 'all' -and !$script:palettes.Contains($key))) { throw 'Unknown theme.' }
+    $script:themeCollection.Export($path, $script:palettes[$key].Source.id, $kind)
+    if ($kind -ceq 'separate') { return 'Exported light and dark as two JSON files.' }
+    return 'Exported themes.'
 }

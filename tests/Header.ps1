@@ -34,7 +34,7 @@ public static class HeaderProbe {
 "@
 [void][HeaderProbe]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
 $probe = [Windows.Forms.Timer]@{ Interval = 150 }
-$trial = @{ Step = 0; Error = $null }
+$trial = @{ Step = 0; Error = $null; Waits = 0 }
 function Send-Mouse($msg,$point,$key='ShiftKey',$extra='None') {
     [HeaderProbe]::Mouse($form,$msg,$point,$key,$extra)
 }
@@ -80,6 +80,16 @@ function Test-Header {
 $probe.Add_Tick({
     try {
         $popups = @($form.OwnedForms)
+        # The license gesture requires focus and opens a dialog via BeginInvoke.
+        # Give the window manager time to restore focus after the previous modal
+        # closes and to process the queued callback on slower package launches.
+        if ((!$popups.Count -and !$form.ContainsFocus) -or
+            ($trial.Step -gt 0 -and !($trial.Step % 2) -and !$popups.Count)) {
+            if (++$trial.Waits -gt 40) { throw "Timed out waiting for header focus or dialog at step $($trial.Step)." }
+            if (!$form.ContainsFocus -and $form.Enabled) { $form.Activate() }
+            return
+        }
+        $trial.Waits = 0
         if ($trial.Step -eq 0) {
             Test-Header
         } elseif ($trial.Step % 2) {

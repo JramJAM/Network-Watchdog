@@ -11,7 +11,7 @@ Older launchers can add a Startup copy and ignore arguments, including
 `--check`. Use only the matching launcher from the reviewed checkout.
 
 ```powershell
-foreach ($name in 'Smoke','Core','Monitor','WorkerLifetime','Recovery','RecoveryEditor','Startup','AppEditor','Settings','Palette','Launch','Privacy','Sync','Package') {
+foreach ($name in 'Smoke','Core','Monitor','WorkerLifetime','Recovery','RecoveryEditor','Startup','AppEditor','Settings','ThemeLibrary','Palette','Launch','Privacy','Sync','Package') {
     powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File ".\tests\$name.ps1"
     if ($LASTEXITCODE) { throw "$name failed." }
 }
@@ -33,7 +33,8 @@ real network outages, system shutdown or a live update to Windows Startup.
 | Startup | Apply and Disable in a disposable folder and registry key, two-version upgrade, duplicate handling, rollback, legacy monitor protection and unsaved edits |
 | AppEditor | Running-app picker with one test process, synthetic file choices, keyboard focus, edit, selection, Apply, reset and future app fields |
 | Settings | Appearance simulations, text scaling, tab routing, saved history retention, opening cleanup, loopback and cancellation, damaged and older files, backups, unsaved edits, stale writes and canceled live actions |
-| Palette | Generated themes, toolbar and footer layout, single and collection imports, cancellation, removal, saved preferences, damaged files and contrast overrides |
+| ThemeLibrary | Exact asset hash, migration, validation, preservation of metadata, stale writes, duplicate IDs, exports and second launch |
+| Palette | Live toolbar, preview and selection, keyboard navigation, scaling, manager, exports, removal and contrast overrides |
 | Launch | Actual batch entry points, one isolated loopback round without Startup, single editor, accessible Apply in a separate isolated process, reinstall, reopen and exit |
 | Privacy | Staged and outgoing snapshots, identities, local values, credentials, screenshot approvals and unsafe intermediate commits in a disposable repository |
 | Sync | Offline simulated GitHub metadata and two local repositories, reviewed ranges, safe fast-forwards, destination checks, divergence, tag preservation and privacy |
@@ -75,7 +76,13 @@ backend. Neither result verifies a real login, lock or power operation.
 
 ## Refresh the manual screenshots
 
-Use an empty output directory outside the checkout. Set `$outputFolder`
+For the Linux picker, run the following with a new output path on an isolated X11 display.
+
+```sh
+GDK_BACKEND=x11 WATCHDOG_PICKER_CAPTURE=/tmp/linux-color-themes.png xvfb-run -a python3 -I -B tests/test_gtk.py EditorTests.test_theme_picker
+```
+
+For Windows, use an empty output directory outside the checkout. Set `$outputFolder`
 to its full path and run the following command.
 
 ```powershell

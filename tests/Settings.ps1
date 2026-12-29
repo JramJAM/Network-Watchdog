@@ -189,8 +189,8 @@ function Test-Appearance {
         $symbol = $modeButton.ShowSun
         $expected = if ($dark) { 'Light' } else { 'Dark' }
         if ((Get-WindowsAppearance).Dark -ne $dark -or $symbol -eq $dark -or
-            $modeButton.AccessibleName -cne "Switch to $($expected.ToLowerInvariant()) mode" -or
-            $modeTip.GetToolTip($modeButton) -cne $modeButton.AccessibleName) {
+            $modeButton.AccessibleName -notlike 'App appearance: * (System Default)' -or
+            $modeTip.GetToolTip($modeButton) -notlike "*switch to $($expected.ToLowerInvariant()) mode*Right-click*Shift-click*") {
             throw 'The initial mode or sun/moon button did not follow Windows.'
         }
         $modeButton.PerformClick()
@@ -209,7 +209,11 @@ function Test-Appearance {
             $tabs.Accent -ne (Get-WindowsAppearance).Accent) { throw 'Disabled text or accent did not adapt.' }
         $modeButton.PerformClick()
         if ($form.BackColor -ne $original -or $modeButton.ShowSun -ne $symbol -or
-            [IO.File]::ReadAllText($appearancePath) -ne 'System') { throw 'Did not resume the Windows app mode.' }
+            [IO.File]::ReadAllText($appearancePath) -ne $(if ($dark) { 'Dark' } else { 'Light' })) {
+            throw 'Returning to the initial mode must keep a manual override.'
+        }
+        Switch-WatchdogAppearance $true
+        if ([IO.File]::ReadAllText($appearancePath) -ne 'System') { throw 'Did not resume the Windows app mode.' }
     }
     Test-SplitLayout
     $bounds = $title.Bounds
@@ -222,10 +226,13 @@ function Test-Appearance {
     $simulate.Scale = 1
     $simulate.Contrast = $true
     Update-WindowsAppearance
-    if (!$modeButton.Enabled -or $modeButton.AccessibleName -cne "Use system default" -or $title.Bounds -ne $bounds -or
+    if (!$modeButton.Enabled -or $modeButton.AccessibleName -notlike "*Windows contrast theme*" -or $title.Bounds -ne $bounds -or
         $hostBox.ForeColor -ne [Drawing.SystemColors]::WindowText) { throw 'Contrast or scale update failed.' }
     $modeButton.PerformClick()
-    if ([IO.File]::ReadAllText($appearancePath) -ne 'System') { throw 'Contrast mode allowed an override.' }
+    if ((Get-WindowsAppearance).Custom -or $hostBox.ForeColor -ne [Drawing.SystemColors]::WindowText) {
+        throw 'The pending choice superseded Windows contrast.'
+    }
+    Switch-WatchdogAppearance $true
 }
 
 function Test-RetentionWindow {

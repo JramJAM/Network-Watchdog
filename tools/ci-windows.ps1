@@ -5,7 +5,7 @@ $root = Join-Path $env:RUNNER_TEMP 'portable'
 New-Item -ItemType Directory -Path $root | Out-Null
 $previous = Join-Path $env:RUNNER_TEMP 'previous.zip'
 # Package.ps1 authenticates this historical writer before loading any functions.
-Invoke-WebRequest -UseBasicParsing -OutFile $previous -Uri 'https://github.com/JramJAM/Network-Watchdog/releases/download/20261224/JAM.Network.Watchdog-20261224.zip'
+Invoke-WebRequest -UseBasicParsing -OutFile $previous -Uri 'https://github.com/JramJAM/Network-Watchdog/releases/download/20261226/JAM.Network.Watchdog-Windows-20261226.zip'
 
 function Invoke-IsolatedTest([string]$Name, [string[]]$Options = @()) {
     Write-Host "::group::$Name"
@@ -14,7 +14,7 @@ function Invoke-IsolatedTest([string]$Name, [string[]]$Options = @()) {
     Write-Host '::endgroup::'
 }
 foreach ($test in 'Smoke','Core','Monitor','WorkerLifetime','Recovery','RecoveryEditor','Startup',
-                  'AppEditor','Settings','Palette','Header','Launch','Privacy','Sync') {
+                  'AppEditor','Settings','ThemeLibrary','Palette','Header','Launch','Privacy','Sync') {
     Invoke-IsolatedTest $test
 }
 $options = @('-PreviousZip', $previous, '-Launch')

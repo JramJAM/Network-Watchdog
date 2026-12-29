@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 """Integration checks against a staged/extracted Linux build in a disposable XDG root."""
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -143,24 +144,87 @@ class Linux(unittest.TestCase):
         log.write_text('2000-01-01 00:00:00 +00:00  Expired\nUnknown\n')
         request, model = self.open()
         self.assertEqual(log.read_text(), 'Unknown\n')
-        self.assertEqual(model['themes'], [])
-        roles = ('appBackground secondaryText selectedBorder surface primaryText controlBorder '
-                 'inputBackground inputText primaryAction onPrimaryAction focusIndicator disabledText '
-                 'selectedBackground selectedForeground primaryHover onPrimaryHover primaryPressed '
-                 'onPrimaryPressed').split()
-        sample = dict(schemaVersion=2, id='sample', name='Example', appearance='dark',
-                      swatches={k: '#222222' for k in 'abcde'}, roles=dict.fromkeys(roles, 'a'))
+        self.assertEqual(len(model['themes']), 26)
+        self.assertFalse(model['libraryWarning'])
+        asset = APP / 'assets/JAM Themes.json'
+        self.assertEqual(hashlib.sha256(asset.read_bytes()).hexdigest(),
+                         'df238752347d2ee49eba945cb3367971075f4983d7bc2478371c96f78cb1cc0f')
+        for theme in model['themes']:
+            self.assertEqual(theme['partnerKey'], 'theme:' + theme['pairedThemeId'])
+        for path in ('README.md', 'docs/screenshots/windows-color-themes.png', 'docs/screenshots/linux-color-themes.png'):
+            self.assertTrue((APP / path).is_file())
+
+    def test_theme_upgrade_and_round_trip(self):
+        self.profile.mkdir(parents=True)
+        current = self.profile / 'color-themes-v1.local.json'
+        legacy = self.profile / 'themes.local.json'
+        appearance = self.profile / 'appearance.txt'
+        sample = json.loads((APP / 'assets/JAM Themes.json').read_text())['themes'][0]
+        sample.update(id='old', name='Previous')
+        legacy.write_text(json.dumps(dict(themes=[sample])))
+        appearance.write_text('old')
+        original = legacy.read_bytes()
+        request, model = self.open()
+        self.assertEqual(model['mode'], 'System')
+        self.assertEqual(len(model['themes']), 26)
+        self.assertNotIn('old', [item['id'] for item in model['themes']])
+        self.assertEqual(current.stat().st_mode & 0o077, 0)
+        key = model['themes'][0]['partnerKey']
+        request('remove', key=key)
+        sample.update(id='System', name='New', extra=dict(Source='keep'))
         source = self.root / 'sample.json'
         source.write_text(json.dumps(sample))
-        imported = request('import', paths=[str(source)], themes=[])['themes']
-        self.assertEqual(len(imported), 1)
-        self.assertEqual(request('import', paths=[str(source)], themes=imported)['skipped'], 1)
-        request('themes', themes=imported)
-        request('mode', mode='sample')
+        imported = request('import', paths=[str(source)])
+        self.assertEqual(imported['message'], 'Added 1 theme.')
+        self.assertIsNone(imported['themes'][-1]['partnerKey'])
+        self.assertIn('Skipped 1', request('import', paths=[str(source)])['message'])
+        request('mode', mode='theme:System')
         again, model = self.open()
-        self.assertEqual(model['mode'], 'sample')
-        self.assertEqual(again('themes', themes=[])['mode'], 'System')
+        self.assertEqual(model['mode'], 'theme:System')
+        self.assertEqual(len(model['themes']), 26)
+        self.assertNotIn(key, ['theme:' + t['id'] for t in model['themes']])
+        self.assertEqual(legacy.read_bytes(), original)
+        self.assertEqual(appearance.read_text(), 'old')
+        for kind, count, choice in [('single', 1, 'theme:System'), ('linked', 2, model['themes'][1]['partnerKey']),
+                                    ('all', 26, 'System')]:
+            out = self.root / (kind + '.json')
+            again('export', path=str(out), key=choice, kind=kind)
+            data = json.loads(out.read_text())
+            self.assertEqual(data['Source'], 'https://github.com/JramJAM')
+            self.assertEqual(len(data['themes']), count)
+            if kind == 'linked':
+                self.assertEqual([t['appearance'] for t in data['themes']], ['light', 'dark'])
+            else:
+                self.assertEqual(data['themes'][-1]['extra'], sample['extra'])
+            with self.assertRaises(ValueError):
+                again('export', path=str(out), key=choice, kind=kind)
+        split = self.root / 'separate'
+        split.mkdir()
+        key = model['themes'][1]['partnerKey']
+        (split / 'Apple Dark.json').write_text('existing')
+        with self.assertRaises(ValueError):
+            again('export', path=str(split), key=key, kind='separate')
+        self.assertEqual((split / 'Apple Dark.json').read_text(), 'existing')
+        self.assertFalse((split / 'Apple Light.json').exists())
+        (split / 'Apple Dark.json').unlink()
+        again('export', path=str(split), key=key, kind='separate')
+        for variant in ['Light', 'Dark']:
+            exported = json.loads((split / f'Apple {variant}.json').read_text())
+            self.assertEqual(exported['Source'], 'https://github.com/JramJAM')
+            self.assertEqual(len(exported['themes']), 1)
+            self.assertEqual(exported['themes'][0]['appearance'], variant.lower())
+            self.assertIn('pairedThemeId', exported['themes'][0])
+        self.assertEqual(again('remove', key='theme:System')['mode'], 'System')
         self.assertEqual(json.loads(source.read_text()), sample)
+        with self.assertRaises(ValueError):
+            request('remove', key='theme:System')  # Outdated snapshot
+        current.write_text('broken')
+        broken, model = self.open()
+        self.assertTrue(model['libraryWarning'])
+        self.assertEqual(model['themes'], [])
+        with self.assertRaises(ValueError):
+            broken('import', paths=[str(source)])
+        self.assertEqual(current.read_text(), 'broken')
 
     def test_process_matching_with_fake_handles(self):
         fake = self.root / '42777'

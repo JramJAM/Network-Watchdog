@@ -49,8 +49,11 @@ def build(destination, runtime, archive):
         for source in ('runtime.ps1', 'startup.ps1', 'actions.ps1', 'monitor.ps1',
                        'editor.ps1', 'processes.py', 'bridge.py', 'settings.py', 'widgets.py'):
             shutil.copyfile(linux / source, app / source)
-        for source in ('watchdog-editor.ps1', 'watchdog-history.cs', 'watchdog-theme-library.ps1'):
+        for source in ('watchdog-editor.ps1', 'watchdog-history.cs', 'watchdog-theme-library.ps1',
+                       'watchdog-theme-file.cs'):
             shutil.copyfile(ROOT / 'src' / source, app / source)
+        (app / 'assets').mkdir()
+        shutil.copyfile(ROOT / 'assets/JAM Themes.json', app / 'assets/JAM Themes.json')
         shutil.copyfile(ROOT / 'LICENSE', app / 'LICENSE')
         shutil.copyfile(ROOT / 'docs/Linux.md', app / 'Linux.md')
         shutil.copyfile(ROOT / 'README.md', app / 'README.md')

@@ -5,10 +5,7 @@
 . (Join-Path $PSScriptRoot 'watchdog-editor.ps1')
 . (Join-Path $PSScriptRoot 'watchdog-theme-library.ps1')
 . (Join-Path $PSScriptRoot 'startup.ps1')
-$themeLibraryPath = Join-Path $watchdogDirectory 'themes.local.json'
-$appearancePath = Join-Path $watchdogDirectory 'appearance.txt'
 $editorState = @{ Revision = $null; Recover = $false; Extra = @{}; HistoryDays = 7 }
-$mode = 'System'
 
 function Read-EditorEvents([bool]$opening) {
     $gate = $null
@@ -24,11 +21,7 @@ function Read-EditorEvents([bool]$opening) {
 
 function Open-Editor {
     Add-Type -Path (Join-Path $PSScriptRoot 'watchdog-history.cs')
-    Initialize-ThemeLibrary
-    if ([IO.File]::Exists($appearancePath)) {
-        $choice = [IO.File]::ReadAllText($appearancePath).Trim()
-        if ($choice -cin 'Light','Dark' -or $script:palettes.Contains($choice)) { $script:mode = $choice }
-    }
+    Initialize-ThemeLibrary -ReadOnly:$checkOnly
     $status = 'Apply saves all tabs and enables Watchdog at desktop sign-in.'
     try {
         $editorState.Revision = Get-SettingsRevision
@@ -52,7 +45,7 @@ function Open-Editor {
         values = $values; defaults = $watchdogDefaults; numbers = $watchdogNumbers
         rules = $failureRules; tabs = $editorTabs; hints = $ruleHints
         actions = $editorActions; labels = $editorLabels; startup = $startup
-        status = $status; events = $events; mode = $script:mode
+        status = $status; events = $events; mode = $script:preferredMode; libraryWarning = $script:libraryWarning
         themes = @($script:palettes.psbase.Values | ForEach-Object Source)
     }
 }
@@ -109,26 +102,19 @@ function Invoke-EditorRequest($request) {
                       status = 'Applied for the next start. Current monitoring is unchanged.' }
         }
         'mode' {
-            if ($request.mode -cnotin 'Light','Dark','System' -and !$script:palettes.Contains($request.mode)) {
-                throw 'Unknown appearance.'
-            }
-            Write-SettingsFile $appearancePath $request.mode
-            $script:mode = $request.mode
-            return @{ mode = $script:mode }
+            Write-ThemePreference $request.mode
+            return @{ mode = $script:preferredMode; libraryWarning = $script:libraryWarning }
         }
-        { $_ -cin 'themes','import' } {
-            $json = ConvertTo-Json -InputObject @{ schemaVersion = 2; themes = $request.themes } -Depth 10
-            $pending = ConvertFrom-WatchdogThemeJson $json
-            if ($op -ceq 'import') {
-                $skipped = Import-ThemeFiles $pending $request.paths
-                return @{ themes = @($pending.psbase.Values | ForEach-Object Source); skipped = $skipped }
+        { $_ -cin 'import','remove','export' } {
+            $message = switch ($op) {
+                'import' { Import-ThemeFiles $request.paths }
+                'remove' { Remove-Theme $request.key }
+                'export' { Export-ThemeFile $request.path $request.key $request.kind }
             }
-            Save-ThemeLibrary $pending
-            if ($script:mode -cnotin 'Light','Dark','System' -and !$pending.Contains($script:mode)) {
-                Write-SettingsFile $appearancePath 'System'
-                $script:mode = 'System'
+            return @{
+                themes = @($script:palettes.psbase.Values | ForEach-Object Source)
+                mode = $script:preferredMode; libraryWarning = $script:libraryWarning; message = $message
             }
-            return @{ themes = @($pending.psbase.Values | ForEach-Object Source); mode = $script:mode }
         }
         default { throw 'Unknown operation.' }
     }
@@ -146,7 +132,12 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $message = switch ($request.op) {
             { $_ -in 'hosts','validate' } { $validationError; break }
             { $_ -in 'apply','disable' } { 'Check for external edits, an unrecognized Startup entry or missing permissions. Reopen Settings and retry.'; break }
-            { $_ -in 'import','themes' } { 'Check the version 2 theme files and reopen Settings if the library changed.'; break }
+            { $_ -in 'import','remove' } { 'Check the theme files and reopen Settings if the library changed.'; break }
+            'export' {
+                if ($request.kind -ceq 'separate') { 'Check both theme names and choose a folder with unused filenames.' }
+                else { 'Choose a new JSON filename in a writable folder.' }
+                break
+            }
             default { 'Could not complete the operation. Check the installation and profile permissions.' }
         }
         $json = ConvertTo-Json -InputObject @{ error = $message } -Compress

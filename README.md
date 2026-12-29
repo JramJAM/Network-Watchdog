@@ -148,15 +148,30 @@ Watchdog’s own timer can continue after Windows cancels the shutdown. If devic
 
 ### Change the colors
 
-Use the **sun or moon** to switch between light and dark. Matching the desktop mode resumes automatic updates. High contrast takes priority.
+Open **Color themes** with the palette button beside the sun or moon at the top of Settings. The first time you open the picker, you’ll see **System Default** and 13 themes. Each has a light and a dark version.
 
-Select the **palette** on Windows or **Themes** on Linux to open **Color themes**. **System Default** follows the desktop. The two cards shown here are imported examples.
+1. Click the **sun or moon on a card** to preview its other version. Only that card changes.
+2. Click the card to use the version you see. The check mark and the text at the bottom identify your choice. If you preview the other version again, the check mark disappears until you return to the selected version.
+3. Select **Done** or press **Esc**. Watchdog remembers your choice immediately. You can change colors without applying any edits to your monitoring settings.
 
-![Color themes in dark mode with System Default, two imported examples and the Add/Remove Themes button](docs/screenshots/windows-color-themes.png)
+![Windows Color themes showing the System Default option, previews, five colors per card and light or dark controls](docs/screenshots/windows-color-themes.png)
 
-1. Select **Add/Remove Themes → Add from JSON**. Choose version 2 theme files or collections. If an older copy has `app/modern-color-schemes.json`, you can import that collection.
-2. Select **Save changes** and choose a preview card. Watchdog remembers your choice immediately. Select **Done** or press **Esc**.
-3. To remove a theme, open **Add/Remove Themes**, select it, choose **Remove selected** and save the change. Removing the active theme restores **System Default**. The original file stays intact.
+The **sun or moon at the top of Settings** switches between the two versions of your selected theme. If the theme has no partner, or you’re using desktop colors, this button switches to the opposite light or dark mode. **Right-click or Shift-click** it to follow the desktop again. You can also select **System Default** in the picker. High contrast takes priority while it’s on.
+
+![Linux Color themes with Apple dark selected and the other cards showing dark previews](docs/screenshots/linux-color-themes.png)
+
+With the keyboard, use **Tab** to reach a preview button and **Space** to switch the preview. With a card focused, use the arrow keys, **Home** or **End** to select a card. **Enter** or **Space** applies the displayed version.
+
+### Add, export or remove themes
+
+Open **Color themes → Add/remove themes**. You can manage the light and dark versions separately.
+
+- **Add themes** opens a JSON file from JAM Theme Builder. Choose a single theme or a collection. Watchdog copies new themes into your own library and skips IDs you already have. Adding both halves of a linked pair brings back its preview button.
+- **Export** saves a copy for use in another app. On Windows, choose **This theme** or **Linked pair** for a paired theme. On Linux, choose **Export light and dark together** to include both versions. To save every theme, choose **Export all** on Windows or **Export whole collection** on Linux. Use a new filename ending in `.json`.
+- To share the two versions as individual files, open **Export** on a linked theme and choose **Export light and dark separately**. Choose a folder where neither filename exists. For example, Apple creates **Apple Light.json** and **Apple Dark.json**. Import both to restore the pair.
+- **Remove** asks you to confirm before removing the version from Watchdog. The original file stays intact. If you remove the active version, Settings returns to **System Default**.
+
+When you upgrade from the older picker, Watchdog starts a fresh library with the 13 JAM themes. Previously imported themes and the old selection stay in the old profile files, outside the new picker. Your later additions, removals and choices carry over to future upgrades. To restore a removed built-in theme, use **Add themes** and open `app/assets/JAM Themes.json` in the extracted folder. This restores all missing built-in versions.
 
 ## System Requirements
 
@@ -210,6 +225,10 @@ If history shows `Worker exited unexpectedly`, leave the monitor minimized and f
 **Test hosts** doesn’t create history. Start the monitor and select **Event history → Refresh**. Check the latest start time, **Days to keep** and whether the monitor is in `dry run` or `live` mode. A running monitor keeps its original settings.
 
 For an app that stayed open, compare the checked name with **Task Manager → Details** on Windows or the exact executable name on Linux. For recovery, check that all devices replied in one round after a confirmed outage. Verify the checked file paths and commands.
+
+### A theme is missing or won’t load
+
+Reopen Settings if the library changed in another window. Check that the download was fully extracted and that your profile folder is writable. A theme file must be valid JSON, up to 16 MiB. If the saved collection is unreadable, close Settings and [back up your profile](#upgrade-or-move-watchdog). Move `color-themes-v1.local.json` to a safe location before reopening Settings to create a fresh library. Keep the original for recovery.
 
 ### Apply or Disable at startup fails
 

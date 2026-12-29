@@ -69,6 +69,11 @@ $probe.Add_Tick({
                 if ($startupButton.Enabled) { throw 'Isolated Disable failed.' }
                 Save-SettingsView 'windows-event-history.png'
                 $probe.Stop()
+                $blueberry = @($script:palettes.psbase.Keys | Where-Object {
+                    $script:palettes[$_].Name -eq 'Blueberry' -and $script:palettes[$_].Dark
+                })
+                if ($blueberry.Count -ne 1) { throw 'Missing Blueberry dark theme.' }
+                Set-WatchdogAppearance $blueberry[0]
                 # The capture timer predates the editor's per-monitor DPI context.
                 $priorContext = [WatchdogAppearance.NativeTheme]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
                 $galleryTimer = [Windows.Forms.Timer]@{ Interval = 400 }
@@ -81,7 +86,7 @@ $probe.Add_Tick({
                         $form = $popup
                         if (!$capture.Resized) {
                             $scale = $popup.Font.Size / (40 / 3)
-                            $popup.ClientSize = [Drawing.Size]::new([int](760*$scale), [int](440*$scale))
+                            $popup.ClientSize = [Drawing.Size]::new([int](1040*$scale), [int](700*$scale))
                             $capture.Resized = $true
                             return
                         }
@@ -120,24 +125,6 @@ try {
     if ($watchdogDirectory -ne (Join-Path $sandbox 'NetworkWatchdog')) { throw 'Unsafe profile path.' }
     [void][IO.Directory]::CreateDirectory($watchdogDirectory)
     [IO.File]::WriteAllText((Join-Path $watchdogDirectory 'appearance.txt'), 'Dark')
-    # Show a small synthetic theme collection in the private gallery.
-    $samples = @(foreach ($kind in 'light','dark') {
-        $colors = if ($kind -eq 'light') { @('#FBF8EE','#24353E','#006452','#E5F4EF','#53756B') }
-            else { @('#162236','#F3F6FC','#99CEFF','#263C59','#A3B9CE') }
-        [ordered]@{
-            schemaVersion = 2; id = "example-$kind"; name = "Example $kind"
-            description = 'Imported sample theme.'; appearance = $kind
-            swatches = [ordered]@{ bg=$colors[0]; fg=$colors[1]; action=$colors[2]; field=$colors[3]; border=$colors[4] }
-            roles = @{
-                appBackground='bg'; surface='bg'; primaryText='fg'; secondaryText='fg'; selectedBorder='action'
-                controlBorder='border'; inputBackground='field'; inputText='fg'; primaryAction='action'; onPrimaryAction='bg'
-                focusIndicator='action'; disabledText='fg'; selectedBackground='action'; selectedForeground='bg'
-                primaryHover='action'; onPrimaryHover='bg'; primaryPressed='bg'; onPrimaryPressed='action'
-            }
-        }
-    })
-    [IO.File]::WriteAllText((Join-Path $watchdogDirectory 'themes.local.json'),
-        (ConvertTo-Json -InputObject @{schemaVersion=2; themes=$samples} -Depth 6))
     $example = Read-WatchdogSettings
     $example.CLOSE_APPS = @(@{ Image = 'Example Player.exe'; Enabled = $true }, @{ Image = 'Example Editor.exe'; Enabled = $false })
     $example.RECOVERY_APPS = @(

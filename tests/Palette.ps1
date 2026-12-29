@@ -5,80 +5,12 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $root = Split-Path -Parent $PSScriptRoot
 $editor = Join-Path $root 'src\watchdog-settings.ps1'
-# Generated fixtures exercise both appearances and scrolling without shipping a collection.
-$expectedThemes = @(foreach ($number in 1..10) {
-    $kind = if ($number % 2) { 'light' } else { 'dark' }
-    $colors = if ($kind -eq 'light') { @('#FFFFFF','#151515','#123456','#DDDDDD','#606060') }
-        else { @('#151515','#FFFFFF','#AADDFF','#303030','#BBBBBB') }
-    [pscustomobject]@{
-        schemaVersion = 2; id = "sample-$number"; name = "Sample $number"
-        description = "Test $kind theme."; appearance = $kind
-        swatches = [pscustomobject]@{ s1=$colors[0]; s2=$colors[1]; s3=$colors[2]; s4=$colors[3]; s5=$colors[4] }
-        roles = [pscustomobject]@{
-            appBackground='s1'; surface='s1'; primaryText='s2'; secondaryText='s2'; selectedBorder='s3'
-            controlBorder='s5'; inputBackground='s4'; inputText='s2'; primaryAction='s3'; onPrimaryAction='s1'
-            focusIndicator='s2'; disabledText='s2'; selectedBackground='s3'; selectedForeground='s1'
-            primaryHover='s3'; onPrimaryHover='s1'; primaryPressed='s1'; onPrimaryPressed='s3'
-        }
-    }
-})
-$collection = ConvertTo-Json -InputObject @{ schemaVersion=2; themes=$expectedThemes } -Depth 5
+$catalog = [IO.File]::ReadAllText((Join-Path $root 'assets\JAM Themes.json')) | ConvertFrom-Json
 
 function Assert-ThemeSelection($id) {
     if ($script:preferredMode -cne $id -or [IO.File]::ReadAllText($appearancePath) -cne $id) {
         throw 'Theme selection and saved preference differ.'
     }
-}
-
-function Test-ThemeCatalog {
-    Set-WatchdogAppearance 'invalid preference'
-    Assert-ThemeSelection $expectedThemes[-1].id
-    $ids = @($script:palettes.Keys)
-    if ($ids.Count -ne $expectedThemes.Count) { throw 'Not all themes loaded.' }
-    for ($i = 0; $i -lt $ids.Count; $i++) {
-        $entry = $expectedThemes[$i]
-        $palette = $script:palettes[$ids[$i]]
-        if ($ids[$i] -cne $entry.id -or $palette.Name -cne $entry.name -or
-            $palette.Dark -ne ($entry.appearance -eq 'dark') -or $palette.Swatches.Count -ne 5) {
-            throw "Theme metadata or order differs at index $i."
-        }
-        for ($j = 0; $j -lt 5; $j++) {
-            $slot = 's' + ($j + 1)
-            $color = [Drawing.ColorTranslator]::FromHtml($entry.swatches.$slot)
-            if ($palette.Swatches[$j].ToArgb() -ne $color.ToArgb()) { throw "Unexpected $slot in theme $i." }
-        }
-        foreach ($role in $entry.roles.PSObject.Properties) {
-            $expected = [Drawing.ColorTranslator]::FromHtml($entry.swatches.($role.Value))
-            if ($palette.Roles[$role.Name].ToArgb() -ne $expected.ToArgb()) {
-                throw "Incorrect role $($role.Name) in theme $i."
-            }
-        }
-        Set-WatchdogAppearance $entry.id
-        Assert-ThemeSelection $entry.id
-        $actual = Get-WindowsAppearance
-        if (!$actual.Custom -or $actual.Dark -ne $palette.Dark -or $modeButton.ShowSun -eq $palette.Dark -or
-            $form.BackColor.ToArgb() -ne $palette.Roles.surface.ToArgb() -or
-            $hostBox.BackColor.ToArgb() -ne $palette.Roles.inputBackground.ToArgb() -or
-            $apply.BackColor.ToArgb() -ne $palette.Roles.primaryAction.ToArgb()) {
-            throw "Theme $i did not reach the editor."
-        }
-        foreach ($control in $hostBox,$appList,$apply,$historyBox,$ruleBox,$paletteButton,$modeButton) {
-            if ([WatchdogAppearance.NativeTheme]::Contrast($control.BackColor,$control.ForeColor) -lt 4.5) {
-                throw "Low contrast in theme $i on $($control.AccessibleName)."
-            }
-        }
-    }
-}
-
-function Assert-CheckedCard($gallery, $cards, [int]$index) {
-    $card = $cards[$index]
-    if ($gallery.SelectedIndex -ne $index -or !$card.Checked -or !$card.TabStop -or
-        @($cards | Where-Object Checked).Count -ne 1 -or @($cards | Where-Object TabStop).Count -ne 1 -or
-        !($card.AccessibilityObject.State -band [Windows.Forms.AccessibleStates]::Checked)) {
-        throw "Expected one checked, keyboard-accessible theme at index $index."
-    }
-    $id = if ($index) { $expectedThemes[$index - 1].id } else { 'System' }
-    Assert-ThemeSelection $id
 }
 
 function Invoke-CardKey($card, [Windows.Forms.Keys]$key) {
@@ -107,7 +39,7 @@ function Test-GalleryLayout($popup, $gallery, $cards, $done) {
         if (!$popup.ClientRectangle.Contains($manage.Bounds) -or $manage.Right -gt $done.Left -or
             $manage.Top -ne $done.Top -or $manage.Top -lt $gallery.Bottom -or
             $manage.Bounds.IntersectsWith($popup.Controls['GalleryNotice'].Bounds) -or
-            $manage.TabIndex -ge $done.TabIndex -or $manage.AccessibleName -cne 'Add/Remove Themes') {
+            $manage.TabIndex -ge $done.TabIndex -or $manage.AccessibleName -cne 'Add/remove themes') {
             throw 'The theme manager must stay immediately left of Done.'
         }
         if ($cards[0].Bottom -gt $cards[1].Top -or $cards[0].Left -ne $cards[1].Left -or
@@ -126,215 +58,126 @@ function Test-GalleryLayout($popup, $gallery, $cards, $done) {
     $popup.ClientSize = $initialSize
 }
 
-function Invoke-ManagerAction($popup, $operation) {
-    $managerProbe = [Windows.Forms.Timer]@{ Interval = 120 }
+function Invoke-ModalCheck($button,$name,$operation) {
+    $dialogProbe = [Windows.Forms.Timer]@{ Interval = 180 }
     $result = @{ Done = $false; Error = $null }
-    $managerProbe.Add_Tick({
-        $managerProbe.Stop()
-        $window = [Windows.Forms.Application]::OpenForms['ThemeManager']
+    $dialogProbe.Add_Tick({
+        $dialogProbe.Stop()
+        $popup = [Windows.Forms.Application]::OpenForms[$name]
         try {
-            if (!$window) { throw 'Theme manager did not open.' }
-            $rows = $window.Controls['MyThemes']
-            $commit = $window.Controls['SaveThemes']
-            $import = $window.Controls | Where-Object Text -eq 'Add from JSON...'
-            $delete = $window.Controls | Where-Object Text -eq 'Remove selected'
-            if (!$rows.AccessibleName -or !$import.Enabled -or $commit.Enabled -or $delete.Enabled -or
-                $rows.Items.Count -ne $script:palettes.psbase.Count) { throw 'Unexpected theme management controls.' }
+            if (!$popup) { throw "Missing $name." }
             & $operation
-            if ($window.DialogResult -eq 'None') { throw "Manager did not close. $($window.Controls['ThemeStatus'].Text)" }
             $result.Done = $true
-        } catch {
-            $result.Error = $_
-            if ($window) { $window.Close() }
-        }
+        } catch { $result.Error = $_ }
+        finally { if ($popup -and $popup.Visible) { $popup.Close() } }
     })
     try {
-        $managerProbe.Start()
-        $popup.Controls['ManageThemes'].PerformClick()
+        $dialogProbe.Start()
+        $button.PerformClick()
         if ($result.Error) { throw $result.Error }
-        if (!$result.Done -or !$popup.Visible) { throw 'The manager did not return to the picker.' }
-    } finally { $managerProbe.Dispose() }
+        if (!$result.Done) { throw "Did not open $name." }
+    } finally { $dialogProbe.Dispose() }
 }
 
-function Test-ThemeManager($popup, $choices) {
-    # Replace only the native file chooser. Exercise both real modal forms.
-    $single = Join-Path $sandbox 'one theme.json'
-    $multiple = Join-Path $sandbox 'collection.json'
-    $bad = Join-Path $sandbox 'invalid.json'
-    [IO.File]::WriteAllText($single, (ConvertTo-Json -InputObject $expectedThemes[0] -Depth 5))
-    [IO.File]::WriteAllText($multiple, $collection)
-    [IO.File]::WriteAllText($bad, '{"schemaVersion":2,"themes":[{}]}')
-    function Select-ThemeFiles { $testFiles }
-    $previous = Get-ThemeLibraryText
-    Invoke-ManagerAction $popup {
-        $rows.SetSelected(0,$true)
-        $delete.PerformClick()
-        $window.CancelButton.PerformClick()
-    }
-    if ($previous -cne (Get-ThemeLibraryText)) { throw 'Cancel saved changes.' }
-    Invoke-ManagerAction $popup {
-        for ($i=0; $i -lt $rows.Items.Count; $i++) { $rows.SetSelected($i,$true) }
-        $delete.PerformClick()
-        if ($rows.Items.Count -or !$commit.Enabled -or $window.Controls['ThemeStatus'].Text -notmatch 'System Default') {
-            throw 'Expected a warning before removing the active theme.'
-        }
-        $commit.PerformClick()
-    }
-    Assert-ThemeSelection 'System'
-    if ($choices.Controls.Count -ne 1 -or !$choices.Controls[0].Checked -or
-        $popup.Controls['GalleryHint'].Text -notmatch 'Add/Remove' -or (Get-WindowsAppearance).Custom) {
-        throw 'Empty gallery must show System Default and import instructions.'
-    }
-    Initialize-ThemeLibrary
-    if ($script:libraryError -or $script:palettes.psbase.Count) { throw 'Empty theme library did not persist.' }
-    Invoke-ManagerAction $popup {
-        $testFiles = @($single,$bad)
-        $import.PerformClick()
-        if ($commit.Enabled -or $rows.Items.Count) { throw 'Invalid import partially succeeded.' }
-        $testFiles = @($single)
-        $import.PerformClick()
-        if ($rows.Items.Count -ne 1) { throw 'Single theme import failed.' }
-        $testFiles = @($multiple)
-        $import.PerformClick()
-        if ($rows.Items.Count -ne $expectedThemes.Count -or $window.Controls['ThemeStatus'].Text -notmatch 'Skipped 1') {
-            throw 'Collection import or duplicate handling failed.'
-        }
-        $commit.PerformClick()
-    }
-    if ($choices.Controls.Count -ne $expectedThemes.Count + 1 -or !$choices.Controls[0].Checked -or
-        $choices.Controls[1].Top -lt $choices.Controls[0].Bottom) { throw 'Gallery did not refresh after import.' }
-    $choices.Controls[1].PerformClick()
-    Assert-ThemeSelection $expectedThemes[0].id
-    Invoke-ManagerAction $popup {
-        $rows.SetSelected(1,$true)
-        $delete.PerformClick()
-        $commit.PerformClick()
-    }
-    Assert-ThemeSelection $expectedThemes[0].id
-    Initialize-ThemeLibrary
-    if ($script:libraryError -or $script:palettes.psbase.Count -ne $expectedThemes.Count - 1 -or
-        $script:palettes.Contains($expectedThemes[1].id) -or [IO.File]::ReadAllText($multiple) -cne $collection) {
-        throw 'Removal did not persist or changed the source.'
-    }
-    [IO.File]::WriteAllText($themeLibraryPath,'{broken')
-    $blocked = $false
-    try { Save-ThemeLibrary $script:palettes } catch { $blocked = $true }
-    Initialize-ThemeLibrary
-    if (!$blocked -or !$script:libraryError -or (Get-ThemeLibraryText) -cne '{broken') {
-        throw 'A changed or damaged library was overwritten.'
-    }
-    [IO.File]::Delete($themeLibraryPath)
-    Initialize-ThemeLibrary
-    if ($script:libraryError -or $script:palettes.psbase.Count) { throw 'Missing library should be empty.' }
-    $firstImport = [ordered]@{}
-    [void](Import-ThemeFiles $firstImport @($single))
-    Save-ThemeLibrary $firstImport
-    Initialize-ThemeLibrary
-    if ($script:libraryError -or $script:palettes.psbase.Count -ne 1 -or
-        !$script:palettes.Contains($expectedThemes[0].id)) { throw 'First import did not persist.' }
-}
-
-function Invoke-ThemePicker([int]$wantedRow, [switch]$Escape, [switch]$CheckLayout, [switch]$ManageLibrary) {
-    # Inspect the real modal dialog on its nested message loop.
-    $modeBefore = $script:preferredMode
-    $pickerProbe = [Windows.Forms.Timer]@{ Interval = 150 }
-    $pickerState = @{ Opened = $false; Error = $null }
-    $pickerProbe.Add_Tick({
-        $pickerProbe.Stop()
-        $popup = [Windows.Forms.Application]::OpenForms['ThemePicker']
-        try {
-            if (!$popup) { throw 'Missing theme picker.' }
-            $choices = $popup.Controls.Find('ThemeList',$true)[0]
-            $done = $popup.Controls.Find('DoneTheme',$true)[0]
-            if ($popup.Text -cne 'Color themes' -or $done.Text -cne 'Done' -or
-                $popup.CancelButton -ne $done -or $popup.AcceptButton -ne $done) {
-                throw 'Expected Done as the default action and Escape to close.'
+function Test-ThemeManager($picker) {
+    # Drive the actual dialogs, replacing only the native file selectors.
+    $transfer = @{ Source = (Join-Path $sandbox 'incoming.json') }
+    function Select-ThemeFiles { $transfer.Source }
+    function Select-ThemeDestination { $transfer.Output }
+    $pair = $catalog.themes[0],$catalog.themes[1]
+    $pair[0].name = 'Alpha custom'
+    $pair[1].name = 'Zulu custom'
+    $pair[0].id = $pair[1].pairedThemeId = 'first'
+    $pair[1].id = $pair[0].pairedThemeId = 'second'
+    [IO.File]::WriteAllText($transfer.Source,(@{ themes = $pair } | ConvertTo-Json -Depth 8))
+    $original = [IO.File]::ReadAllText($transfer.Source)
+    $gallery = $picker.Controls['ThemeList']
+    $previewKey = $gallery.Controls[2].Current.Key
+    $gallery.Controls[2].Toggle.PerformClick()
+    $selected = $script:preferredMode
+    Invoke-ModalCheck $picker.Controls['ManageThemes'] 'ThemeManager' {
+        $rows = $popup.Controls['MyThemes']
+        $addButton = $popup.Controls['AddThemes']
+        $message = $popup.Controls['ThemeStatus']
+        if (!$rows.AccessibleName -or !$addButton.Enabled -or $rows.Controls.Count -ne 26) { throw 'Expected 26 variants.' }
+        $addButton.PerformClick()
+        if ($rows.Controls.Count -ne 28 -or $message.Text -notmatch 'Added 2') { throw 'Adding two themes failed.' }
+        $addButton.PerformClick()
+        if ($rows.Controls.Count -ne 28 -or $message.Text -notmatch 'Skipped 2') { throw 'Did not skip duplicates.' }
+        foreach ($kind in 'single','linked','all','separate') {
+            $transfer.Output = Join-Path $sandbox "$kind.json"
+            if ($kind -eq 'separate') {
+                $transfer.Output = Join-Path $sandbox 'separate'
+                [void][IO.Directory]::CreateDirectory($transfer.Output)
             }
-            $cards = @($choices.Controls | Sort-Object TabIndex)
-            if (!$choices.AccessibleName -or $choices.TabStop -or !$choices.AutoScroll -or
-                $cards.Count -ne ($expectedThemes.Count + 1) -or
-                $cards[0].AccessibleName -cne 'System Default') {
-                throw 'The accessible gallery or System Default option is missing.'
+            if ($kind -eq 'all') { $popup.Controls['ExportAll'].PerformClick() }
+            else {
+                $rows.Controls['theme:first'].Controls['RequestExport'].PerformClick()
+                if (!$popup.Exporting) { throw 'Exporting a linked theme needs a choice.' }
+                $popup.Controls["Export$kind"].PerformClick()
             }
-            for ($row = 0; $row -lt $cards.Count; $row++) {
-                $card = $cards[$row]
-                if ($card -isnot [Windows.Forms.RadioButton] -or $card.TabIndex -ne $row -or !$card.CanSelect) {
-                    throw "Missing selectable radio button at index $row."
-                }
-                if (!$row) { continue }
-                $entry = $expectedThemes[$row - 1]
-                if ($card.AccessibleName -cne $entry.name -or $card.AccessibleDescription -notmatch $entry.appearance -or
-                    !$card.AccessibleDescription.Contains($entry.description)) {
-                    throw "Unexpected accessible theme information at index $row."
-                }
-            }
-            if ($modeBefore -in 'Light','Dark') {
-                Assert-ThemeSelection $modeBefore
-                if ($choices.SelectedIndex -ne -1 -or @($cards | Where-Object Checked).Count) {
-                    throw 'Opening the picker replaced a manual mode.'
-                }
-            }
-            if ($CheckLayout) {
-                Assert-CheckedCard $choices $cards $expectedThemes.Count
-                if (!$choices.ClientRectangle.IntersectsWith($cards[-1].Bounds)) {
-                    throw 'The saved theme was not visible when reopening.'
-                }
-                Test-GalleryLayout $popup $choices $cards $done
-                Invoke-CardKey $cards[-1] Home
-                Assert-CheckedCard $choices $cards 0
-                Invoke-CardKey $cards[0] Right
-                Assert-CheckedCard $choices $cards 1
-                foreach ($point in [Drawing.Point]::new(20,20), [Drawing.Point]::new($cards[1].Width-20,$cards[1].Height-20)) {
-                    $hit = [Drawing.Point]::new($cards[1].Left+$point.X,$cards[1].Top+$point.Y)
-                    if ($choices.ClientRectangle.Contains($hit) -and $choices.GetChildAtPoint($hit) -ne $cards[1]) {
-                        throw 'The preview or description does not belong to the selectable card.'
+            if ($kind -eq 'separate') {
+                foreach ($file in 'Alpha custom.json','Zulu custom.json') {
+                    $json = [IO.File]::ReadAllText((Join-Path $transfer.Output $file)) | ConvertFrom-Json
+                    if ($json.Source -cne 'https://github.com/JramJAM' -or $json.themes.Count -ne 1) {
+                        throw 'Separate export should save two single-theme collections.'
                     }
                 }
-                $below = 1 + $choices.Columns
-                Invoke-CardKey $cards[1] Down
-                Assert-CheckedCard $choices $cards $below
-                Invoke-CardKey $cards[$below] Up
-                Assert-CheckedCard $choices $cards 1
-                Invoke-CardKey $cards[1] End
-                Assert-CheckedCard $choices $cards $expectedThemes.Count
-                if (!$choices.ClientRectangle.IntersectsWith($cards[-1].Bounds)) {
-                    throw 'End did not scroll to the last theme.'
-                }
+                continue
             }
-            $choices.ScrollControlIntoView($cards[$wantedRow])
-            $cards[$wantedRow].PerformClick()
-            Assert-CheckedCard $choices $cards $wantedRow
-            if (!$popup.Visible) { throw 'Selection closed the gallery.' }
-            if ($ManageLibrary) { Test-ThemeManager $popup $choices }
-            if ($Escape) {
-                Invoke-CardKey $cards[$wantedRow] Escape
-            } else { $done.PerformClick() }
-            if ($popup.DialogResult -ne 'Cancel') { throw 'Done or Escape did not dismiss the picker.' }
-            $pickerState.Opened = $true
-        } catch {
-            $pickerState.Error = $_
-            foreach ($child in @($form.OwnedForms)) { $child.Close() }
+            $json = [IO.File]::ReadAllText($transfer.Output) | ConvertFrom-Json
+            $expected = @{ single=1; linked=2; all=28 }
+            if ($json.Source -cne 'https://github.com/JramJAM' -or $json.themes.Count -ne $expected[$kind]) {
+                throw "Unexpected $kind export."
+            }
         }
-    })
-    try {
-        $pickerProbe.Start()
-        $paletteButton.PerformClick()
-        if ($pickerState.Error) { throw $pickerState.Error }
-        if ($form.ActiveControl -ne $paletteButton) { throw 'Closing the picker did not restore palette focus.' }
-        if (!$pickerState.Opened) { throw 'The palette button did not open its dialog.' }
-    } finally { $pickerProbe.Dispose() }
-}
-
-function Assert-ModeButton([bool]$dark) {
-    $action = if ($dark) { 'Switch to light mode' } else { 'Switch to dark mode' }
-    if (!$modeButton.Enabled -or $modeButton.ShowSun -eq $dark -or
-        $modeButton.AccessibleName -cne $action -or $modeTip.GetToolTip($modeButton) -cne $action) {
-        throw 'The mode icon or next action does not match the current appearance.'
+        $request = $rows.Controls[$selected].Controls['RequestRemoval']
+        $request.PerformClick()
+        if (!$popup.Confirming -or $rows.Enabled -or $message.Text -notmatch 'System Default') {
+            throw 'Missing active removal warning.'
+        }
+        Invoke-CardKey $popup.Controls['CancelAction'] Escape
+        if ($popup.Confirming -or !$popup.Visible -or !$rows.Enabled -or $rows.Controls.Count -ne 28) {
+            throw 'Escape must cancel the pending removal.'
+        }
+        $popup.Controls['Dismiss'].PerformClick()
     }
+    if ($gallery.Controls.Count -ne 15 -or $previewKey -in $gallery.Controls.Current.Key) {
+        throw 'A management action lost the manual preview.'
+    }
+    Assert-ThemeSelection $selected
+    $linked = $gallery.Controls[1]
+    if ($linked.Text -cne 'Alpha custom') { throw 'New pair was not sorted in the light gallery.' }
+    $linked.Toggle.PerformClick()
+    if ($gallery.Controls[14] -ne $linked -or $linked.Text -cne 'Zulu custom') { throw 'Preview did not re-sort by displayed name.' }
+    Assert-ThemeSelection $selected
+    Invoke-CardKey $linked Enter
+    Assert-ThemeSelection 'theme:second'
+    Invoke-ModalCheck $picker.Controls['ManageThemes'] 'ThemeManager' {
+        $rows = $popup.Controls['MyThemes']
+        $rows.Controls['theme:second'].Controls['RequestRemoval'].PerformClick()
+        $popup.Controls['RemoveTheme'].PerformClick()
+        if ($rows.Controls.Count -ne 27 -or $popup.Controls['ThemeStatus'].Text -notmatch 'System Default') {
+            throw 'Removal did not update the manager immediately.'
+        }
+        Assert-ThemeSelection 'System'
+        Invoke-CardKey $popup.Controls['Dismiss'] Escape
+    }
+    if ($gallery.Controls[1].Toggle -or !$gallery.Controls[0].Checked -or
+        $gallery.Controls[1].Current.Key -cne 'theme:first') { throw 'Remaining variant must be a fixed card.' }
+    $gallery.Controls[1].PerformClick()
+    Assert-ThemeSelection 'theme:first'
+    Initialize-ThemeLibrary
+    Assert-ThemeSelection 'theme:first'
+    if ($script:palettes.Count -ne 27 -or $script:palettes.Contains('theme:second') -or
+        [IO.File]::ReadAllText($transfer.Source) -cne $original) { throw 'Manager edits or original file did not survive reopen.' }
 }
 
 function Test-Palette {
-    # Simulate text scaling and contrast changes only inside this call.
+    if ($script:libraryError -or $script:palettes.Count -ne 26) { throw 'Missing bundled themes after migration.' }
+    Assert-ThemeSelection 'System'
+    Set-WatchdogAppearance 'invalid preference'
+    Assert-ThemeSelection 'System'
     $readAppearance = (Get-Command Get-WindowsAppearance).ScriptBlock
     $display = @{ Contrast = $false; Scale = 1 }
     function Get-WindowsAppearance {
@@ -342,6 +185,7 @@ function Test-Palette {
         $appearance.Scale = $display.Scale
         return $appearance
     }
+    Set-WatchdogAppearance 'Light'
     foreach ($factor in 2,1) {
         $display.Scale = $factor
         Update-WindowsAppearance
@@ -350,57 +194,126 @@ function Test-Palette {
             $paletteButton.Left -lt $title.Right -or $paletteButton.TabIndex -ge $modeButton.TabIndex) {
             throw 'Expected an accessible palette button between the heading and the sun/moon button.'
         }
-        if ($factor -eq 2) { Invoke-ThemePicker $expectedThemes.Count -CheckLayout }
+        Invoke-ModalCheck $paletteButton 'ThemePicker' {
+            $gallery = $popup.Controls['ThemeList']
+            $cards = @($gallery.Controls | Sort-Object TabIndex)
+            if ($cards.Count -ne 14 -or $cards[0].AccessibleName -cne 'System Default' -or
+                $gallery.SelectedIndex -ne -1 -or @($cards | Where-Object Checked).Count) {
+                throw 'Expected 13 pairs, System Default and a preserved manual override.'
+            }
+            Test-GalleryLayout $popup $gallery $cards $popup.Controls['DoneTheme']
+            Assert-ThemeSelection 'Light'
+            $names = @($catalog.themes | Where-Object appearance -eq 'light' | Sort-Object name | ForEach-Object name)
+            foreach ($i in 1..13) {
+                $card = $cards[$i]
+                if (!$card.Toggle.TabStop -or !$card.CanSelect -or $card.Text -cne $names[$i-1] -or
+                    $card.Toggle.Text -cne 'Light' -or $card.Toggle.AccessibleName -notlike 'Preview * (Dark).*' -or
+                    !$card.ClientRectangle.Contains($card.Toggle.Bounds)) { throw "Unexpected card $i." }
+            }
+            if ($factor -eq 2) { $popup.Controls['DoneTheme'].PerformClick(); return }
+            $first = $cards[1]
+            $first.Focus() | Out-Null
+            Invoke-CardKey $first Tab
+            if (!$first.Toggle.Focused) { throw 'Tab did not reach the preview button.' }
+            Invoke-CardKey $first.Toggle Space
+            if ($first.Toggle.Text -cne 'Dark' -or $gallery.SelectedIndex -ne -1) { throw 'Preview switched the applied mode.' }
+            Assert-ThemeSelection 'Light'
+            Invoke-CardKey $first Enter
+            Assert-ThemeSelection $first.Current.Key
+            if (!$popup.Tag.IsDimmed) { throw 'Missing modal scrim after palette selection.' }
+            if (!$first.Checked -or $cards[2].Toggle.Text -ne 'Dark' -or
+                $popup.Controls['GalleryNotice'].Text -ne "$($first.Text) (Dark) selected.") { throw 'Expected dark linked cards.' }
+            $first.Toggle.PerformClick()
+            if ($first.Checked -or $gallery.SelectedIndex -ne -1 -or !(Get-WindowsAppearance).Dark) {
+                throw 'The active checkmark appeared on a different variant.'
+            }
+            Invoke-CardKey $first Space
+            if (!$first.Checked -or (Get-WindowsAppearance).Dark) { throw 'Space did not apply the preview.' }
+            Invoke-CardKey $first End
+            if (!$cards[-1].Checked -or !$gallery.ClientRectangle.IntersectsWith($cards[-1].Bounds)) { throw 'End failed.' }
+            Invoke-CardKey $cards[-1] Home
+            Assert-ThemeSelection 'System'
+            Invoke-CardKey $cards[0] Down
+            Invoke-CardKey $cards[1] Down
+            $below = 1 + $gallery.Columns
+            if (!$cards[$below].Checked) { throw 'Down did not follow the grid.' }
+            Invoke-CardKey $cards[$below] Up
+            Invoke-CardKey $cards[1] Right
+            if (!$cards[2].Checked) { throw 'Arrow navigation failed.' }
+            Invoke-CardKey $cards[2] Left
+            if ($first.Toggle.Text -eq 'Dark') { $first.Toggle.PerformClick() }
+            $first.PerformClick()
+            Invoke-CardKey $first Escape
+        }
+        if ($form.ActiveControl -ne $paletteButton) { throw 'Palette button did not regain focus.' }
     }
-    Assert-ThemeSelection $expectedThemes[-1].id
-    if (!(Get-WindowsAppearance).Custom) { throw 'Saved palette was not restored.' }
-    Test-ThemeCatalog
-    Invoke-ThemePicker 0 -Escape -CheckLayout
-    Assert-ThemeSelection 'System'
-    Invoke-ThemePicker 1
-    Assert-ThemeSelection $expectedThemes[0].id
+    $active = $script:preferredMode
+    $scheme = $script:palettes[$active]
+    if ($scheme.Dark -or !$modeButton.ShowSun -or $modeButton.AccessibleDescription -notlike "*$($scheme.Name) (Dark)*" -or
+        $form.BackColor -ne $scheme.Roles.appBackground -or $apply.BackColor -ne $scheme.Roles.primaryAction) {
+        throw 'The selected light palette did not reach the editor.'
+    }
+    $modeButton.PerformClick()
+    Assert-ThemeSelection $scheme.Partner
+    if ($modeButton.ShowSun) { throw 'Dark partner has the wrong toolbar icon.' }
     $display.Contrast = $true
     Update-WindowsAppearance
-    if ($paletteButton.Enabled -or !$modeButton.Enabled -or (Get-WindowsAppearance).Custom -or
+    if (!$paletteButton.Enabled -or (Get-WindowsAppearance).Custom -or
         $hostBox.ForeColor -ne [Drawing.SystemColors]::WindowText) { throw 'Contrast mode did not take priority.' }
     $display.Contrast = $false
     Update-WindowsAppearance
-    Assert-ThemeSelection $expectedThemes[0].id
-    if (!(Get-WindowsAppearance).Custom) { throw 'The custom theme did not resume after contrast mode.' }
-    foreach ($kind in 'light','dark') {
-        $scheme = $expectedThemes | Where-Object appearance -eq $kind | Select-Object -First 1
-        if (!$scheme) { throw "Missing $kind test palette." }
-        Invoke-ThemePicker ([array]::IndexOf($expectedThemes,$scheme) + 1) -Escape:($kind -eq 'dark')
-        Assert-ThemeSelection $scheme.id
-        $selected = Get-WindowsAppearance
-        $dark = $kind -eq 'dark'
-        if (!$selected.Custom -or $selected.Dark -ne $dark) { throw 'Closing the picker changed the theme.' }
-        Assert-ModeButton $dark
-        $modeButton.PerformClick()
-        $switched = Get-WindowsAppearance
-        if ($switched.Custom -or $switched.Dark -eq $dark) { throw 'The sun/moon button did not switch modes.' }
-        Assert-ModeButton (!$dark)
-        $saved = if ($switched.WindowsDark -eq $switched.Dark) { 'System' } elseif ($dark) { 'Light' } else { 'Dark' }
-        Assert-ThemeSelection $saved
-    }
-    Invoke-ThemePicker 1
-    $display.Contrast = $true
-    Update-WindowsAppearance
     $modeButton.PerformClick()
+    Assert-ThemeSelection $active
+    Invoke-ModalCheck $paletteButton 'ThemePicker' {
+        if (!$popup.Controls['ThemeList'].Controls[1].Checked) { throw 'Reopening forgot the selected variant.' }
+        Test-ThemeManager $popup
+        $popup.Controls['DoneTheme'].PerformClick()
+    }
+    $modeButton.PerformClick()
+    Assert-ThemeSelection 'Dark'
+    foreach ($code in 0x204,0x205) {
+        $msg = [Windows.Forms.Message]::Create($modeButton.Handle, $code, [IntPtr]::Zero, [IntPtr]::new(1))
+        $modeButton.WindowTarget.OnMessage([ref]$msg)
+    }
     Assert-ThemeSelection 'System'
-    $display.Contrast = $false
-    Update-WindowsAppearance
-    Invoke-ThemePicker 0
-    Assert-ThemeSelection 'System'
-    $automatic = Get-WindowsAppearance
-    if ($automatic.Custom -or $automatic.Dark -ne $automatic.WindowsDark) { throw 'System Default did not resume.' }
+    if ((Get-WindowsAppearance).Dark -ne (Get-WindowsAppearance).WindowsDark) { throw 'Windows appearance did not resume.' }
+
+    # A theme may use the same swatch everywhere. Preserve the authored colors
+    # while ensuring the editor, manager and route back to System remain usable.
+    $mono = $catalog.themes[2]
+    $mono.id = 'mono'
+    $mono.name = 'Monochrome'
+    $mono.PSObject.Properties.Remove('pairedThemeId')
+    foreach ($slot in 's1','s2','s3','s4','s5') { $mono.swatches.$slot = '#777777' }
+    $path = Join-Path $sandbox 'mono.json'
+    [IO.File]::WriteAllText($path, ($mono | ConvertTo-Json -Depth 8))
+    [void](Import-ThemeFiles @($path))
+    $pending = $inputs.MAX_FAILS.Value
+    try {
+        $inputs.MAX_FAILS.Value = 9
+        Set-WatchdogAppearance 'theme:mono'
+        Assert-ThemeSelection 'theme:mono'
+        $sample = $script:palettes['theme:mono']
+        if ($sample.Roles.primaryText -ne $sample.Roles.appBackground) { throw 'Fallback altered the authored colors.' }
+        foreach ($control in $form,$title,$hostBox,$apply,$appList,$historyBox,$ruleBox,$modeButton,$paletteButton) {
+            if ([WatchdogAppearance.NativeTheme]::Contrast($control.BackColor,$control.ForeColor) -lt 4.5) {
+                throw 'Monochrome palette left a control unreadable.'
+            }
+        }
+        if ([WatchdogAppearance.NativeTheme]::Contrast($modeButton.BackColor,$modeButton.FocusInk) -lt 3) {
+            throw 'Insufficient contrast on the keyboard focus indicator.'
+        }
+        Switch-WatchdogAppearance $true
+        Assert-ThemeSelection 'System'
+        if ($inputs.MAX_FAILS.Value -ne 9) { throw 'Changing the palette discarded unsaved edits.' }
+    } finally { $inputs.MAX_FAILS.Value = $pending }
 }
 
 $originalLocal = $env:LOCALAPPDATA
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $folderName = 'JAM-Watchdog-palette-' + [guid]::NewGuid().ToString('N')
 $sandbox = Join-Path $temp $folderName
-$fixture = Join-Path $sandbox 'NetworkWatchdog\appearance.txt'
+$fixture = Join-Path $sandbox 'NetworkWatchdog\appearance-v1.local.txt'
 $probe = [Windows.Forms.Timer]@{ Interval = 150 }
 $check = @{ Done = $false; Error = $null }
 $probe.Add_Tick({
@@ -411,7 +324,6 @@ $probe.Add_Tick({
     try {
         if ($appearancePath -ne $fixture -or !$dryRun.Checked) { throw 'Expected an isolated dry-run profile.' }
         Test-Palette
-        Invoke-ThemePicker 1 -ManageLibrary
         if (Test-Path -LiteralPath $settingsPath) { throw 'Appearance changed the monitoring configuration.' }
         $check.Done = $true
     } catch {
@@ -425,8 +337,8 @@ if (Test-Path -LiteralPath $sandbox) { throw 'Test directory already exists.' }
 try {
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $fixture))
     $env:LOCALAPPDATA = $sandbox
-    [IO.File]::WriteAllText((Join-Path $sandbox 'NetworkWatchdog\themes.local.json'),$collection)
-    [IO.File]::WriteAllText($fixture,$expectedThemes[-1].id)
+    [IO.File]::WriteAllText((Join-Path $sandbox 'NetworkWatchdog\themes.local.json'),'{"themes":[{"id":"legacy"}]}')
+    [IO.File]::WriteAllText((Join-Path $sandbox 'NetworkWatchdog\appearance.txt'),'legacy')
     $probe.Start()
     . $editor -SkipStartupCheck
     if ($check.Error) { throw $check.Error }
@@ -443,4 +355,4 @@ try {
         if (Test-Path -LiteralPath $sandbox) { throw 'Test directory remains.' }
     }
 }
-"PASS: $($expectedThemes.Count) generated palettes, import, removal, cancellation, recovery, picker, scaling, saved mode, high contrast and System Default."
+'PASS: Windows paired previews, selection, keyboard, scaling, contrast, management, exports and reopen.'
