@@ -966,72 +966,60 @@ namespace WatchdogAppearance {
                 ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(r,-Px(5),-Px(5)), ink, gallery.Card);
         }
 
-        // Fixed gallery sample. Only raw palette values enter the illustration.
+        // Only fixed examples and the displayed variant enter the miniature.
         private void DrawPreview(Graphics g, Rectangle frame) {
             float unit = frame.Height / 116f;
             Func<int,int> u = n => (int)Math.Round(n*unit);
-            Func<int,int,int,int,Rectangle> rect = (x,y,w,h) =>
-                new Rectangle(frame.X+u(x), frame.Y+u(y), u(w), u(h));
-            using (var bold = new Font(Font.FontFamily, 12*unit, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var small = new Font(Font.FontFamily, 10*unit, GraphicsUnit.Pixel)) {
-                Round(g,frame,u(6),Role("appBackground"),Role("controlBorder"),unit);
-                Round(g,rect(1,1,72,114),u(5),Role("navigationBackground"),Role("navigationBackground"),unit);
-                var center = Line | TextFormatFlags.HorizontalCenter;
-                Color nav = Role("navigationText");
-                TextRenderer.DrawText(g,"Gallery",bold,rect(9,6,60,18),nav,Line);
-                TextRenderer.DrawText(g,"Library",small,rect(10,32,58,16),nav,Line);
-                Round(g,rect(5,54,63,20),u(3),Role("selectedBackground"),Role("selectedBackground"),unit);
-                TextRenderer.DrawText(g,"Albums",small,rect(10,54,55,20),Role("selectedForeground"),Line);
-                TextRenderer.DrawText(g,"Favorites",small,rect(10,80,58,16),nav,Line);
-                TextRenderer.DrawText(g,"Edit album",bold,rect(81,5,124,18),Role("primaryText"),Line);
-                Round(g,rect(219,5,60,18),u(8),Role("successBackground"),Role("successBackground"),unit);
-                TextRenderer.DrawText(g,"\u2713  Synced",small,rect(219,5,60,18),Role("successForeground"),center);
-                Round(g,rect(80,28,200,82),u(4),Role("surface"),Role("decorativeBorder"),unit);
-                DrawLandscape(g, rect(85,33,89,72));
-                TextRenderer.DrawText(g,"Album name",small,rect(181,35,94,14),Role("secondaryText"),Line);
-                Round(g,rect(181,52,94,20),u(3),Role("inputBackground"),Role("inputBorder"),unit);
-                TextRenderer.DrawText(g,"Weekend away",small,rect(185,52,87,20),Role("inputText"),Line);
-                Round(g,rect(186,81,46,20),u(3),Role("secondaryAction"),Role("controlBorder"),unit);
-                TextRenderer.DrawText(g,"Cancel",small,rect(186,81,46,20),Role("onSecondaryAction"),center);
-                Round(g,rect(236,81,39,20),u(3),Role("primaryAction"),Role("primaryAction"),unit);
-                TextRenderer.DrawText(g,"Save",small,rect(236,81,39,20),Role("onPrimaryAction"),center);
-            }
-        }
+            int x = frame.X, y = frame.Y, w = frame.Width, mid = x+w/2;
+            Color surface = Role("surface"), ink = Role("primaryText");
+            Color action = Role("primaryAction"), onAction = Role("onPrimaryAction");
+            Color field = Role("inputBackground"), input = Role("inputText");
+            Color edge = Role("controlBorder");
+            Color accent = NativeTheme.Readable(surface, action, ink, 4.5);
+            Round(g, frame, u(6), surface, edge, unit);
+            using (var strong = new Font(Font.FontFamily, 11.5f*unit, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var label = new Font(Font.FontFamily, 10*unit, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var small = new Font(Font.FontFamily, 10*unit, GraphicsUnit.Pixel))
+            using (var pen = new Pen(accent, 1.2f*unit)) {
+                // Network tree and title.
+                g.DrawRectangle(pen,x+u(12),y+u(6),u(5),u(4));
+                g.DrawLine(pen,x+u(14),y+u(10),x+u(14),y+u(13));
+                g.DrawLine(pen,x+u(10),y+u(13),x+u(19),y+u(13));
+                g.DrawRectangle(pen,x+u(8),y+u(14),u(5),u(4));
+                g.DrawRectangle(pen,x+u(16),y+u(14),u(5),u(4));
+                TextRenderer.DrawText(g,"JAM Network Watchdog",strong,new Rectangle(x+u(26),y+u(2),w-u(78),u(19)),ink,Line);
+                for (int i=0; i<5; i++)
+                    using (var b = new SolidBrush(swatches[i]))
+                        g.FillEllipse(b, frame.Right-u(44-i*7),y+u(9),u(6),u(6));
 
-        private void DrawLandscape(Graphics g, Rectangle frame) {
-            var state = g.Save();
-            g.SetClip(frame);
-            g.TranslateTransform(frame.Left, frame.Top);
-            g.ScaleTransform(frame.Width / 90f, frame.Height / 72f);
-            var sky = new Rectangle(0,0,90,50);
-            var lake = new Rectangle(0,49,90,24);
-            using (var dusk = new LinearGradientBrush(sky,Role("alternateSurface"),swatches[3],90f))
-            using (var water = new LinearGradientBrush(lake,swatches[3],swatches[4],90f))
-            using (var brush = new SolidBrush(Role("graphicAccent"))) {
-                g.FillRectangle(dusk, sky);
-                g.FillEllipse(brush, 51,11,21,21);
-                brush.Color = swatches[4];
-                g.FillPolygon(brush,new[] {new Point(0,42),new Point(23,28),new Point(48,38),
-                    new Point(73,22),new Point(87,32),new Point(90,29),new Point(90,51),new Point(0,51)});
-                brush.Color = swatches[1];
-                g.FillPolygon(brush,new[] {new Point(0,36),new Point(12,33),new Point(32,13),
-                    new Point(47,32),new Point(55,29),new Point(84,51),new Point(0,51)});
-                brush.Color = Role("primaryText");
-                g.FillPolygon(brush,new[] {new Point(19,26),new Point(32,13),new Point(45,30),
-                    new Point(36,24),new Point(32,28),new Point(30,21)});
-                g.FillRectangle(water, lake);
-                var random = new Random(1945);
-                for (int i=0; i<80; i++) {
-                    brush.Color = i < 12 ? Role("graphicAccent") : Color.FromArgb(100, swatches[0]);
-                    g.FillRectangle(brush, i < 12 ? random.Next(56,63) : random.Next(90), random.Next(50,72), random.Next(1,9), 1);
+                string[] tabs = { "Monitoring", "Failure", "Recovery", "History" };
+                var center = Line | TextFormatFlags.HorizontalCenter;
+                int tabWidth = (w-u(16))/tabs.Length;
+                for (int i=0; i<tabs.Length; i++) {
+                    Rectangle tab = new Rectangle(x+u(8)+i*tabWidth,y+u(23),tabWidth,u(18));
+                    Round(g,tab,u(3),i==0 ? action : surface,accent,unit);
+                    TextRenderer.DrawText(g,tabs[i],label,tab,i==0 ? onAction : accent,center);
                 }
-                brush.Color = swatches[1];
-                for (int i=0; i<28; i++) {
-                    int x = i%2 == 0 ? i : 90-i, y = 68 + i/4;
-                    g.FillPolygon(brush,new[] {new Point(x-5,y),new Point(x,y-random.Next(9,22)),new Point(x+5,y)});
-                }
+                int left = x+u(8), right = mid+u(7), col = w/2-u(15);
+                TextRenderer.DrawText(g,"Hosts",strong,new Rectangle(left,y+u(43),col,u(17)),accent,Line);
+                TextRenderer.DrawText(g,"Failure rule",strong,new Rectangle(right,y+u(43),col,u(17)),accent,Line);
+                Round(g,new Rectangle(left,y+u(61),col,u(27)),u(3),field,edge,unit);
+                TextRenderer.DrawText(g,"router.example",small,new Rectangle(left+u(5),y+u(62),col-u(8),u(12)),input,Line);
+                TextRenderer.DrawText(g,"printer.example",small,new Rectangle(left+u(5),y+u(74),col-u(8),u(12)),input,Line);
+                Rectangle test = new Rectangle(left,y+u(92),u(62),u(17));
+                Round(g,test,u(3),surface,accent,unit);
+                TextRenderer.DrawText(g,"Test hosts",label,test,accent,center);
+                TextRenderer.DrawText(g,"2 replies",small,new Rectangle(test.Right+u(6),test.Y,col-u(68),test.Height),ink,Line);
+                Round(g,new Rectangle(right,y+u(61),col,u(20)),u(3),field,edge,unit);
+                TextRenderer.DrawText(g,"Any monitored host",small,new Rectangle(right+u(5),y+u(61),col-u(21),u(20)),input,Line);
+                pen.Color = input;
+                int arrow = right+col-u(9);
+                g.DrawLines(pen,new []{new Point(arrow-u(3),y+u(69)),new Point(arrow,y+u(72)),new Point(arrow+u(3),y+u(69))});
+                TextRenderer.DrawText(g,"Misses per host",small,new Rectangle(right,y+u(89),col-u(36),u(20)),ink,Line);
+                Rectangle value = new Rectangle(right+col-u(32),y+u(89),u(32),u(20));
+                Round(g,value,u(3),field,edge,unit);
+                TextRenderer.DrawText(g,"5",label,value,input,center);
             }
-            g.Restore(state);
         }
     }
 

@@ -308,7 +308,7 @@ class ActionList(Gtk.Box):
 
 
 def theme_colors(theme):
-    # Only the five validated swatches enter CSS and the fixed album sample.
+    # Only the five validated swatches enter CSS and the fixed Watchdog sample.
     # Ignore extension data, even if it resembles another role or swatch.
     colors = {key: theme['swatches'][key] for key in ('s1', 's2', 's3', 's4', 's5')}
     if not all(re.fullmatch(r'#[0-9a-fA-F]{6}', value) for value in colors.values()):
@@ -405,45 +405,55 @@ scrollbar, scrollbar trough, scrollbar slider {
 
 
 def sample(theme):
-    # The album and labels are fixed, never drawn from the user's settings.
-    # The GTK SVG loader needs no additional Python Cairo bindings.
+    # Mirror the Windows Monitoring miniature using only fixed examples and
+    # validated colors from the displayed variant, never the active profile.
     colors = theme_colors(theme)
-    svg = """<svg xmlns="http://www.w3.org/2000/svg" width="288" height="140"
-        font-family="sans-serif" font-weight="bold" font-size="9" fill="{primaryText}">
-    <rect width="288" height="116" rx="6" fill="{appBackground}"/>
-    <text x="9" y="17" font-size="12">Live preview</text>
-    <rect x="223" y="5" width="58" height="16" rx="8" fill="{selectedBackground}"/>
-    <text x="233" y="16" fill="{selectedForeground}">Normal</text>
-    <rect x="6" y="26" width="276" height="84" rx="5" fill="{surface}"/>
-    <rect x="6" y="26" width="64" height="84" rx="4" fill="{navigationBackground}"/>
-    <g fill="{navigationText}">
-      <text x="14" y="43" font-size="11">Gallery</text>
-      <text x="14" y="61">Library</text><text x="14" y="98">Favorites</text>
-    </g>
-    <rect x="10" y="66" width="55" height="17" rx="4" fill="{selectedBackground}"/>
-    <text x="14" y="78" fill="{selectedForeground}">Albums</text>
-    <text x="75" y="43" font-size="11">Edit album</text>
-    <g transform="translate(75 49)">
-      <linearGradient id="sky" x2="0" y2="1"><stop stop-color="{alternateSurface}"/>
-        <stop offset="1" stop-color="{s4}"/></linearGradient>
-      <rect width="103" height="54" fill="url(#sky)"/>
-      <circle cx="71" cy="16" r="7" fill="{graphicAccent}"/>
-      <path d="M0 32L13 21 22 30 54 15 64 23 85 15 91 19 103 11V37H0Z" fill="{s4}"/>
-      <path d="M0 32L18 18 23 21 36 10 43 16 51 20 77 36 103 19V37H0Z" fill="{s5}"/>
-      <path d="M12 25L18 18 23 21 36 10 43 16 51 20 43 18 39 19 36 14 32 20 27 19 23 24 19 21Z"/>
-      <path d="M0 23L34 32 52 37 83 26 103 24V37H0Z" fill="{s2}" opacity=".65"/>
-      <path d="M0 37H103L62 42 54 38 38 45 15 42 0 49Z" fill="{s5}"/>
-      <path d="M66 39H77M69 41H74M68 44H76M70 48H74" stroke="{graphicAccent}"/>
-      <path d="M0 29L6 17 9 29 14 21 18 36 25 33 31 39 39 42 0 54ZM103 20L95 35 91 31 84 44 103 50Z"
-            fill="{s1}"/>
-    </g>
-    <text x="185" y="59" fill="{secondaryText}">Album name</text>
-    <rect x="185" y="64" width="90" height="17" rx="4" fill="{inputBackground}"/>
-    <text x="190" y="76" fill="{inputText}">Weekend away</text>
-    <rect x="229" y="86" width="46" height="17" rx="4" fill="{primaryAction}"/>
-    <text x="239" y="98" font-size="10" fill="{onPrimaryAction}">Save</text>
-    """.format(**colors)
     swatches = [colors[f's{i}'] for i in range(1, 6)]
+    action = luminance(colors['primaryAction']) + .05
+    surface = luminance(colors['surface']) + .05
+    colors['accent'] = (colors['primaryAction'] if max(action, surface) / min(action, surface) >= 4.5
+                        else colors['primaryText'])
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" width="288" height="140"
+        font-family="sans-serif" font-size="10" fill="{primaryText}">
+    <rect x=".5" y=".5" width="287" height="115" rx="6" fill="{surface}" stroke="{controlBorder}"/>
+    <path d="M12 6h5v4h-5z M14.5 10v3 M10 14v-1h9v1 M8 14h5v4H8z M16 14h5v4h-5z"
+          fill="none" stroke="{accent}" stroke-width="1.2"/>
+    <text x="26" y="16" font-size="11.5" font-weight="bold">JAM Network Watchdog</text>
+    <g fill="{surface}" stroke="{accent}">
+      <rect x="8" y="23" width="68" height="18" rx="3" fill="{primaryAction}"/>
+      <rect x="76" y="23" width="68" height="18" rx="3"/>
+      <rect x="144" y="23" width="68" height="18" rx="3"/>
+      <rect x="212" y="23" width="68" height="18" rx="3"/>
+      <rect x="8" y="92" width="62" height="17" rx="3"/>
+    </g>
+    <g fill="{accent}" font-weight="bold" text-anchor="middle">
+      <text x="42" y="35.5" fill="{onPrimaryAction}">Monitoring</text>
+      <text x="110" y="35.5">Failure</text>
+      <text x="178" y="35.5">Recovery</text>
+      <text x="246" y="35.5">History</text>
+      <text x="39" y="104">Test hosts</text>
+    </g>
+    <g fill="{accent}" font-size="11.5" font-weight="bold">
+      <text x="8" y="56">Hosts</text>
+      <text x="151" y="56">Failure rule</text>
+    </g>
+    <g fill="{inputBackground}" stroke="{controlBorder}">
+      <rect x="8" y="61" width="129" height="27" rx="3"/>
+      <rect x="151" y="61" width="129" height="20" rx="3"/>
+      <rect x="248" y="89" width="32" height="20" rx="3"/>
+    </g>
+    <g fill="{inputText}">
+      <text x="13" y="72">router.example</text>
+      <text x="13" y="84">printer.example</text>
+      <text x="156" y="75">Any monitored host</text>
+      <path d="M268 69l3 3 3-3" stroke="{inputText}" fill="none"/>
+      <text x="264" y="103" font-weight="bold" text-anchor="middle">5</text>
+    </g>
+    <text x="76" y="104">2 replies</text>
+    <text x="151" y="103">Misses per host</text>
+    """.format(**colors)
+    for i, color in enumerate(swatches):
+        svg += f'<circle cx="{247 + i * 7}" cy="12" r="3" fill="{color}"/>'
     for i, color in enumerate(swatches):
         svg += (f'<rect x="{i * 58 + .5}" y="125.5" width="54" height="14" rx="3" '
                 f'fill="{color}" stroke="#858c99" stroke-opacity=".65"/>')
