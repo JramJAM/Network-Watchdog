@@ -29,6 +29,8 @@ PICTURES = {
     "docs/screenshots/monitoring.png": "c4ee102b9c0ab34a63cdc0b646f2a17b537c9ac9",
 }
 REVIEWED_UPDATES = {
+    ("docs/screenshots/windows-color-themes.png", "e08b73a0dcaae7c7d31cfc0800f4690bb75d4832"),
+    ("docs/screenshots/linux-color-themes.png", "0285f63e5b364751e5b406597f66645374adac84"),
     ("docs/screenshots/linux-color-themes.png", "26521db8367985303e6a3f39aea99ed38b7107ba"),
     ("docs/screenshots/windows-color-themes.png", "6b4b4fc9cb23018337916275c8fba2a517e74ec2"),
     ("docs/screenshots/linux-monitoring.png", "7f6700f18a3db2cad5bf9bb124e995c4ba4a492e"),

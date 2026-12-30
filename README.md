@@ -148,13 +148,13 @@ Watchdog’s own timer can continue after Windows cancels the shutdown. If devic
 
 ### Change the colors
 
-Open **Color themes** with the palette button beside the sun or moon at the top of Settings. The first time you open the picker, you’ll see **System Default** and 13 themes. Each has a light and a dark version.
+Open **Color themes** with the palette button beside the sun or moon in Settings. **System Default** comes first, followed by your themes in alphabetical order. Each card shows a miniature of the Monitoring tab with sample devices. The download includes 13 themes, each with light and dark versions.
 
 1. Click the **sun or moon on a card** to preview its other version. Only that card changes.
 2. Click the card to use the version you see. The check mark and the text at the bottom identify your choice. If you preview the other version again, the check mark disappears until you return to the selected version.
 3. Select **Done** or press **Esc**. Watchdog remembers your choice immediately. You can change colors without applying any edits to your monitoring settings.
 
-![Windows Color themes showing the System Default option, previews, five colors per card and light or dark controls](docs/screenshots/windows-color-themes.png)
+![Windows theme cards showing the Monitoring tab with sample hosts and a failure rule in each color scheme](docs/screenshots/windows-color-themes.png)
 
 The **sun or moon at the top of Settings** switches between the two versions of your selected theme. If the theme has no partner, or you’re using desktop colors, this button switches to the opposite light or dark mode. **Right-click or Shift-click** it to follow the desktop again. You can also select **System Default** in the picker. High contrast takes priority while it’s on.
 
@@ -166,12 +166,21 @@ With the keyboard, use **Tab** to reach a preview button and **Space** to switch
 
 Open **Color themes → Add/remove themes**. You can manage the light and dark versions separately.
 
-- **Add themes** opens a JSON file from JAM Theme Builder. Choose a single theme or a collection. Watchdog copies new themes into your own library and skips IDs you already have. Adding both halves of a linked pair brings back its preview button.
+- **Add themes** lets you choose one or more JSON files from JAM Theme Builder. Add a single theme or a collection. Watchdog skips unchanged installed themes and IDs already in your personal file. A changed version of an installed theme can become a personal override.
 - **Export** saves a copy for use in another app. On Windows, choose **This theme** or **Linked pair** for a paired theme. On Linux, choose **Export light and dark together** to include both versions. To save every theme, choose **Export all** on Windows or **Export whole collection** on Linux. Use a new filename ending in `.json`.
 - To share the two versions as individual files, open **Export** on a linked theme and choose **Export light and dark separately**. Choose a folder where neither filename exists. For example, Apple creates **Apple Light.json** and **Apple Dark.json**. Import both to restore the pair.
-- **Remove** asks you to confirm before removing the version from Watchdog. The original file stays intact. If you remove the active version, Settings returns to **System Default**.
+- **Remove** shows which file will change. Confirm to delete that version from the file. If you remove the active version, Settings returns to **System Default**. A remaining partner can still be used on its own.
 
-When you upgrade from the older picker, Watchdog starts a fresh library with the 13 JAM themes. Previously imported themes and the old selection stay in the old profile files, outside the new picker. Your later additions, removals and choices carry over to future upgrades. To restore a removed built-in theme, use **Add themes** and open `app/assets/JAM Themes.json` in the extracted folder. This restores all missing built-in versions.
+### Where your themes are saved
+
+Watchdog reads two files when Settings starts and whenever you reopen **Color themes**.
+
+- **Installed themes** are in `app/assets/JAM Themes.json` in the extracted folder. Removing an installed theme edits this file for anyone using that copy. A new download supplies a complete replacement set of defaults. To restore the original set, copy this file from a fresh extraction after backing up any edits.
+- **Personal themes** are in `User Themes.json` in [your settings folder](#upgrade-or-move-watchdog). Watchdog creates it when you first add a new theme. Replacing or removing the installed file leaves your personal themes alone.
+
+Themes can share a name. When both files contain the same ID, even with different capitalization, the personal version wins. Remove that override to see the installed version again. Linked partners can come from different files.
+
+Older combined libraries stay on disk and are ignored. To bring back a favorite, import its original JSON file.
 
 ## System Requirements
 
@@ -228,7 +237,9 @@ For an app that stayed open, compare the checked name with **Task Manager → De
 
 ### A theme is missing or won’t load
 
-Reopen Settings if the library changed in another window. Check that the download was fully extracted and that your profile folder is writable. A theme file must be valid JSON, up to 16 MiB. If the saved collection is unreadable, close Settings and [back up your profile](#upgrade-or-move-watchdog). Move `color-themes-v1.local.json` to a safe location before reopening Settings to create a fresh library. Keep the original for recovery.
+Close and reopen **Color themes** to pick up changes from another window. If the selected theme is missing, Watchdog uses **System Default**. You can still use standard light and dark modes and import personal themes without the installed file.
+
+Check [where the two files are saved](#where-your-themes-are-saved). Each must be valid JSON up to 16 MiB. Back up a damaged file before repairing or replacing it. Watchdog can use the other file independently. For additions or removals, check that you can write to the relevant file and folder.
 
 ### Apply or Disable at startup fails
 
