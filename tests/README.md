@@ -33,7 +33,7 @@ real network outages, system shutdown or a live update to Windows Startup.
 | Startup | Apply and Disable in a disposable folder and registry key, two-version upgrade, duplicate handling, rollback, legacy monitor protection and unsaved edits |
 | AppEditor | Running-app picker with one test process, synthetic file choices, keyboard focus, edit, selection, Apply, reset and future app fields |
 | Settings | Appearance simulations, text scaling, tab routing, saved history retention, opening cleanup, loopback and cancellation, damaged and older files, backups, unsaved edits, stale writes and canceled live actions |
-| ThemeLibrary | Exact asset hash, migration, validation, preservation of metadata, stale writes, duplicate IDs, exports and second launch |
+| ThemeLibrary | Independent installed and personal files, catalog replacement, validation, preservation of metadata, stale writes, duplicate IDs, exports and second launch |
 | Palette | Live toolbar, preview and selection, keyboard navigation, scaling, manager, exports, removal and contrast overrides |
 | Launch | Actual batch entry points, one isolated loopback round without Startup, single editor, accessible Apply in a separate isolated process, reinstall, reopen and exit |
 | Privacy | Staged and outgoing snapshots, identities, local values, credentials, screenshot approvals and unsafe intermediate commits in a disposable repository |

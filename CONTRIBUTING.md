@@ -103,11 +103,16 @@ Never use credentials in examples or include settings files in a build.
 
 ## Settings colors
 
-Both editors use the checked-in JAM Themes asset, the shared C# reader
-and the PowerShell library. The versioned local library and preference
-leave older imports and settings available to earlier copies. Keep both
-in the private profile. A list of previously offered IDs prevents removed
-variants from reappearing. Never store theme data in the monitor.
+Both editors read two independent collections at startup and each time the
+picker opens. In a portable copy, installed themes live in
+`app/assets/JAM Themes.json`. The source checkout uses `assets/JAM Themes.json`.
+Imports create `User Themes.json` in the private settings folder. A personal
+record wins if its ID matches an installed ID without regard to case.
+Removing a theme edits its owning file. Replacing the installed file supplies
+the complete new set of defaults. Leave obsolete combined libraries alone.
+
+Use a disposable copy of the app and a separate test profile for removal
+tests. A removal in the source checkout can edit the tracked asset.
 
 Check the palette button beside the sun or moon. The picker starts with
 System Default, then one card per reciprocal light/dark pair and one per

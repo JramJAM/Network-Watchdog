@@ -124,7 +124,7 @@ try {
     . ([scriptblock]::Create($block.Groups[1].Value))
     if ($watchdogDirectory -ne (Join-Path $sandbox 'NetworkWatchdog')) { throw 'Unsafe profile path.' }
     [void][IO.Directory]::CreateDirectory($watchdogDirectory)
-    [IO.File]::WriteAllText((Join-Path $watchdogDirectory 'appearance.txt'), 'Dark')
+    [IO.File]::WriteAllText((Join-Path $watchdogDirectory 'appearance-v1.local.txt'), 'Dark')
     $example = Read-WatchdogSettings
     $example.CLOSE_APPS = @(@{ Image = 'Example Player.exe'; Enabled = $true }, @{ Image = 'Example Editor.exe'; Enabled = $false })
     $example.RECOVERY_APPS = @(

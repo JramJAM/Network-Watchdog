@@ -8,7 +8,8 @@ $editor = Join-Path $root 'src\watchdog-settings.ps1'
 $catalog = [IO.File]::ReadAllText((Join-Path $root 'assets\JAM Themes.json')) | ConvertFrom-Json
 
 function Assert-ThemeSelection($id) {
-    if ($script:preferredMode -cne $id -or [IO.File]::ReadAllText($appearancePath) -cne $id) {
+    $saved = if ([IO.File]::Exists($appearancePath)) { [IO.File]::ReadAllText($appearancePath) } else { 'System' }
+    if ($script:preferredMode -cne $id -or $saved -cne $id) {
         throw 'Theme selection and saved preference differ.'
     }
 }
@@ -133,7 +134,7 @@ function Test-ThemeManager($picker) {
         }
         $request = $rows.Controls[$selected].Controls['RequestRemoval']
         $request.PerformClick()
-        if (!$popup.Confirming -or $rows.Enabled -or $message.Text -notmatch 'System Default') {
+        if (!$popup.Confirming -or $rows.Enabled -or $message.Text -notmatch 'JAM Themes.json.+System Default') {
             throw 'Missing active removal warning.'
         }
         Invoke-CardKey $popup.Controls['CancelAction'] Escape
@@ -174,7 +175,8 @@ function Test-ThemeManager($picker) {
 }
 
 function Test-Palette {
-    if ($script:libraryError -or $script:palettes.Count -ne 26) { throw 'Missing bundled themes after migration.' }
+    if ($script:libraryError -or $script:palettes.Count -ne $catalog.themes.Count -or
+        [IO.File]::Exists($themeLibraryPath)) { throw 'Expected only installed themes on first open.' }
     Assert-ThemeSelection 'System'
     Set-WatchdogAppearance 'invalid preference'
     Assert-ThemeSelection 'System'
@@ -267,6 +269,20 @@ function Test-Palette {
     Invoke-ModalCheck $paletteButton 'ThemePicker' {
         if (!$popup.Controls['ThemeList'].Controls[1].Checked) { throw 'Reopening forgot the selected variant.' }
         Test-ThemeManager $popup
+        $popup.Controls['DoneTheme'].PerformClick()
+    }
+    # Replace the selected personal record while Settings stays open.
+    $replacement = [IO.File]::ReadAllText($themeLibraryPath) | ConvertFrom-Json
+    $replacement.themes[0].name = 'Changed externally'
+    $replacement.themes[0].swatches.s1 = '#123456'
+    [IO.File]::WriteAllText($themeLibraryPath, ($replacement | ConvertTo-Json -Depth 10))
+    Invoke-ModalCheck $paletteButton 'ThemePicker' {
+        Assert-ThemeSelection 'theme:first'
+        $selected = $script:palettes['theme:first']
+        if ($selected.Name -cne 'Changed externally' -or $selected.Source.swatches.s1 -cne '#123456' -or
+            $popup.Controls['ThemeList'].Controls.Text -cnotcontains 'Changed externally') {
+            throw 'Reopening the picker missed a change on disk.'
+        }
         $popup.Controls['DoneTheme'].PerformClick()
     }
     $modeButton.PerformClick()

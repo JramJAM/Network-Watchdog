@@ -94,7 +94,7 @@ function Show-ThemeManager($owner) {
     $tips = [Windows.Forms.ToolTip]::new()
     try {
         (Add-Label $manager 'Your themes' 0 0 1 1).Name = 'GalleryHeading'
-        $help = 'Add a JSON theme or collection. Watchdog skips existing IDs and leaves the original file unchanged.'
+        $help = 'Imports go to User Themes.json. Removal edits the file that owns the theme.'
         (Add-Label $manager $help 0 0 1 1).Name = 'Explanation'
         $add = Add-Button $manager "Add themes$([char]0x2026)" 0 0 1
         $add.Name = 'AddThemes'
@@ -162,7 +162,8 @@ function Show-ThemeManager($owner) {
                     $detail.Name = 'Identifier'
                     $caption.AutoEllipsis = $detail.AutoEllipsis = $true
                     $tips.SetToolTip($caption,$caption.Text)
-                    $tips.SetToolTip($detail,$detail.Text)
+                    $sourceFile = if ($scheme.Source.personal) { 'User Themes.json' } else { 'JAM Themes.json' }
+                    $tips.SetToolTip($detail,"$($detail.Text)`n$sourceFile")
                     $export = Add-Button $row "Export$([char]0x2026)" 0 0 1
                     $export.Name = 'RequestExport'
                     $export.AccessibleName = "Export $($scheme.Name), $kind ($($id.Substring(6)))"
@@ -179,7 +180,8 @@ function Show-ThemeManager($owner) {
                         $key = $this.Parent.Name
                         $scheme = $script:palettes[$key]
                         $kind = if ($scheme.Dark) { 'Dark' } else { 'Light' }
-                        $prompt = "Remove $($scheme.Name) ($kind) from your color themes?"
+                        $source = if ($scheme.Source.personal) { 'User Themes.json' } else { 'JAM Themes.json' }
+                        $prompt = "Remove $($scheme.Name) ($kind) from $($source)?"
                         if ($key -eq $script:preferredMode) { $prompt += ' This will restore System Default.' }
                         Set-ManagerStatus $prompt 'remove' $key
                     })
@@ -204,12 +206,12 @@ function Show-ThemeManager($owner) {
             Set-ManagerStatus "Reading themes$([char]0x2026)"
             $manager.Refresh()
             try { $message = Import-ThemeFiles $paths }
-            catch { Set-ManagerStatus 'Could not add themes. Check the JSON files and the local library, then try again.'; return }
+            catch { Set-ManagerStatus 'Could not add themes. Check the JSON and User Themes.json permissions. Reopen Color themes.'; return }
             Update-ThemeEntries $message
         })
         $remove.Add_Click({
             try { $message = Remove-Theme $status.Tag }
-            catch { Set-ManagerStatus 'Could not remove the theme. Check your settings folder and reopen Settings.'; return }
+            catch { Set-ManagerStatus 'Could not remove the theme. Check file permissions and reopen Color themes.'; return }
             Update-ThemeEntries $message
         })
         Update-ThemeEntries $script:libraryWarning
@@ -219,6 +221,9 @@ function Show-ThemeManager($owner) {
 }
 
 function Show-WatchdogPalettes {
+    Initialize-ThemeLibrary
+    $script:appearanceKey = ''
+    Update-WindowsAppearance
     $picker = [WatchdogAppearance.ThemePicker]@{
         Name = 'ThemePicker'; Text = 'Color themes'; StartPosition = 'CenterParent'
         ShowInTaskbar = $false; MinimizeBox = $false; MaximizeBox = $false

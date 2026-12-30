@@ -37,7 +37,7 @@ function Open-Editor {
     $editorState.HistoryDays = $values.HISTORY_DAYS
     $events = @(Read-EditorEvents (!$checkOnly -and !$editorState.Recover))
     if ($editorState.HistoryError) { $status += ' Some history could not be read or cleaned.' }
-    if ($script:libraryError) { $status += ' Check the local themes file.' }
+    if ($script:libraryError) { $status += ' Check the theme files.' }
     try { $startup = $null -ne (Get-StartupText) }
     catch { $startup = $false; $status += ' Cannot verify the Startup entry. It will be preserved.' }
     $editorState.Open = $true
@@ -105,8 +105,9 @@ function Invoke-EditorRequest($request) {
             Write-ThemePreference $request.mode
             return @{ mode = $script:preferredMode; libraryWarning = $script:libraryWarning }
         }
-        { $_ -cin 'import','remove','export' } {
+        { $_ -cin 'themes','import','remove','export' } {
             $message = switch ($op) {
+                'themes' { Initialize-ThemeLibrary }
                 'import' { Import-ThemeFiles $request.paths }
                 'remove' { Remove-Theme $request.key }
                 'export' { Export-ThemeFile $request.path $request.key $request.kind }
@@ -132,7 +133,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $message = switch ($request.op) {
             { $_ -in 'hosts','validate' } { $validationError; break }
             { $_ -in 'apply','disable' } { 'Check for external edits, an unrecognized Startup entry or missing permissions. Reopen Settings and retry.'; break }
-            { $_ -in 'import','remove' } { 'Check the theme files and reopen Settings if the library changed.'; break }
+            { $_ -in 'import','remove' } {
+                'Check the JSON files and write permissions. If a file changed, close and reopen Color themes.'
+                break
+            }
             'export' {
                 if ($request.kind -ceq 'separate') { 'Check both theme names and choose a folder with unused filenames.' }
                 else { 'Choose a new JSON filename in a writable folder.' }

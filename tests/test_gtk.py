@@ -50,6 +50,7 @@ def bundled_themes():
     themes = json.loads(source.read_text(encoding='utf-8'))['themes']
     for theme in themes:
         theme['partnerKey'] = 'theme:' + theme['pairedThemeId']
+        theme['personal'] = False
     return themes
 
 
@@ -82,7 +83,7 @@ class FakeBridge:
 
     def request(self, op, **args):
         self.calls.append(op)
-        if op == 'open':
+        if op in ('open', 'themes'):
             return self.model
         if op == 'validate':
             return dict(warnings=[] if args['values']['DRY_RUN'] else ['Review live changes.'])
@@ -105,7 +106,7 @@ class FakeBridge:
         if op == 'processes':
             return dict(names=['sample'])
         if op == 'import':
-            item = dict(self.model['themes'][0], id='example', partnerKey=None, name='Night & day')
+            item = dict(self.model['themes'][0], id='example', partnerKey=None, name='Night & day', personal=True)
             self.model['themes'] = [*self.model['themes'], item]
             return dict(self.model, message='Added 1 theme.')
         if op == 'remove':
@@ -289,7 +290,7 @@ class EditorTests(unittest.TestCase):
 
     def test_empty_library_and_warning(self):
         app = self.window.appearance
-        app.accept(dict(mode='System', themes=[], libraryWarning='Check the library.'))
+        self.backend.model.update(mode='System', themes=[], libraryWarning='Check the library.')
 
         def empty(window):
             picker = app.open_picker
@@ -301,6 +302,39 @@ class EditorTests(unittest.TestCase):
 
         self.run_dialog(app.palette.clicked, empty)
         self.assertNotIn('mode', self.backend.calls)
+
+    def test_picker_refreshes_active_colors_and_selection(self):
+        app = self.window.appearance
+        self.window.inputs['MAX_FAILS'].set_value(88)
+        original = app.themes[0]
+        selected = 'theme:' + original['id']
+        app.select(self.window, selected)
+        replacement = dict(original, name='Revised', partnerKey=None, personal=True)
+        replacement['swatches'] = dict(original['swatches'])
+        replacement['swatches'][original['roles']['primaryText']] = '#102030'
+        self.backend.model['themes'] = [replacement]
+
+        def revised(window):
+            cards = app.open_picker.cards
+            self.assertEqual(len(cards), 2)
+            self.assertEqual(cards[1].current['name'], 'Revised')
+            self.assertTrue(cards[1].button.get_active())
+            self.assertIsNone(cards[1].preview)
+            self.assertEqual(app.mode, selected)
+
+            def color_changed():
+                rgb = window.get_style_context().get_color(window.get_state_flags())
+                return tuple(round(c * 255) for c in (rgb.red, rgb.green, rgb.blue)) == (16, 32, 48)
+
+            until(color_changed)
+
+        self.run_dialog(app.palette.clicked, revised)
+        self.backend.model.update(mode='System', themes=[])
+        self.run_dialog(app.palette.clicked, lambda _: self.assertEqual(app.mode, 'System'))
+        self.assertEqual(self.backend.calls.count('themes'), 2)
+        self.assertEqual(self.backend.calls.count('mode'), 1)
+        self.assertEqual(self.window.values()['MAX_FAILS'], 88)
+        self.assertNotIn('apply', self.backend.calls)
 
     def test_theme_picker(self):
         app = self.window.appearance
@@ -477,8 +511,11 @@ class EditorTests(unittest.TestCase):
         def remove(window):
             rows = find(window, Gtk.ScrolledWindow).get_child().get_child()
             target = find(rows.get_children()[-1], Gtk.Button, 'Remove…')
-            with patch('widgets.notice', return_value=False):
+            with patch('widgets.notice', return_value=False) as confirm:
+                find(rows.get_children()[0], Gtk.Button, 'Remove…').clicked()
+                self.assertIn('JAM Themes.json', confirm.call_args.args[2])
                 target.clicked()
+                self.assertIn('User Themes.json', confirm.call_args.args[2])
             self.assertEqual(app.mode, 'theme:example')
             with patch('widgets.notice', return_value=True):
                 target.clicked()

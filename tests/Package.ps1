@@ -191,6 +191,24 @@ try {
     if ($Launch) { Test-PackagedLaunch $moved }
     . (Get-ConfigurationBlock $moved)
     if ($settingsPath -ne $fixture -or !(Read-WatchdogSettings).DRY_RUN) { throw 'Moved copy lost its clean defaults.' }
+    # Exercise the moved runtime and its own editable asset, away from the checkout.
+    . (Join-Path $moved 'app/watchdog-theme-library.ps1')
+    $installed = Join-Path $moved 'app/assets/JAM Themes.json'
+    $catalog = [IO.File]::ReadAllBytes($installed)
+    $count = (ConvertFrom-Json ([Text.Encoding]::UTF8.GetString($catalog))).themes.Count
+    Initialize-ThemeLibrary
+    if ($libraryError -or $palettes.Count -ne $count -or [IO.File]::Exists($themeLibraryPath)) {
+        throw 'The moved app must use its installed collection directly.'
+    }
+    $null = Remove-Theme @($palettes.psbase.Keys)[0]
+    Initialize-ThemeLibrary
+    if ($palettes.Count -ne $count - 1 -or [IO.File]::Exists($themeLibraryPath)) { throw 'Unexpected removal target.' }
+    [IO.File]::Delete($installed)
+    Initialize-ThemeLibrary
+    if ($palettes.Count -or [IO.File]::Exists($installed)) { throw 'Unexpected fallback collection.' }
+    [IO.File]::WriteAllBytes($installed, $catalog)
+    Initialize-ThemeLibrary
+    if ($palettes.Count -ne $count) { throw 'Replacing the asset did not restore defaults.' }
     if ($PreviousZip) {
         Write-PreviousProfile
         $legacy = Join-Path $watchdogDirectory 'themes.local.json'
@@ -199,10 +217,9 @@ try {
         }
         $before = Get-FileHash -LiteralPath $settingsPath, $eventPath, $legacy, (Join-Path $watchdogDirectory 'appearance.txt')
         . (Join-Path $moved 'app/watchdog-editor.ps1')
-        . (Join-Path $moved 'app/watchdog-theme-library.ps1')
         Initialize-ThemeLibrary
-        if ($libraryError -or $palettes.Count -ne 26 -or $preferredMode -cne 'System') {
-            throw 'Moved Settings did not install JAM Themes on upgrade.'
+        if ($libraryError -or $palettes.Count -ne $count -or $preferredMode -cne 'System') {
+            throw 'Moved Settings did not read JAM Themes on upgrade.'
         }
         . (Get-ConfigurationBlock $moved)
         $watchdogDefaults.HISTORY_DAYS = 7

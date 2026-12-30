@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: 2026 JramJAM
 # SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 if (!('WatchdogAppearance.ThemeCollection' -as [type])) {
-    Add-Type -Path (Join-Path $PSScriptRoot 'watchdog-theme-file.cs')
+    $compiler = @{}
+    if ($IsLinux) { $compiler.CompilerOptions = '/define:WATCHDOG_UNIX' }
+    Add-Type -Path (Join-Path $PSScriptRoot 'watchdog-theme-file.cs') @compiler
 }
 
 function Update-ThemeViews {
@@ -23,20 +25,21 @@ function Update-ThemeViews {
     }
 }
 
-function Initialize-ThemeLibrary([switch]$ReadOnly) {
-    # The v1 paths are the migration boundary. Never read old custom palettes or
-    # modify themes.local.json and appearance.txt (also used by older copies).
-    $script:themeLibraryPath = Join-Path $watchdogDirectory 'color-themes-v1.local.json'
+function Initialize-ThemeLibrary([switch]$ReadOnly, [string]$BundledPath) {
+    # Combined libraries from earlier versions are intentionally left untouched.
+    $script:themeLibraryPath = Join-Path $watchdogDirectory 'User Themes.json'
     $script:appearancePath = Join-Path $watchdogDirectory 'appearance-v1.local.txt'
-    $base = if ((Split-Path -Leaf $PSScriptRoot) -ceq 'src') { Split-Path -Parent $PSScriptRoot } else { $PSScriptRoot }
-    $bundled = Join-Path $base 'assets/JAM Themes.json'
+    if (!$BundledPath) {
+        $base = if ((Split-Path -Leaf $PSScriptRoot) -ceq 'src') { Split-Path -Parent $PSScriptRoot } else { $PSScriptRoot }
+        $BundledPath = Join-Path $base 'assets/JAM Themes.json'
+    }
     $script:palettes = [ordered]@{}
     $script:themeCollection = $null
     $script:libraryError = $false
     $script:libraryWarning = ''
     $script:preferredMode = 'System'
     try {
-        $script:themeCollection = [WatchdogAppearance.ThemeCollection]::new($themeLibraryPath, $bundled, $ReadOnly.IsPresent)
+        $script:themeCollection = [WatchdogAppearance.ThemeCollection]::new($themeLibraryPath, $BundledPath, $ReadOnly.IsPresent)
         Update-ThemeViews
         $script:libraryWarning = [string]$script:themeCollection.Warning
     } catch {
@@ -45,19 +48,15 @@ function Initialize-ThemeLibrary([switch]$ReadOnly) {
     }
     try {
         $choice = 'System'
-        if ([IO.File]::Exists($appearancePath)) {
+        if ($script:sessionAppearancePath -ceq $appearancePath) {
+            $choice = $script:sessionAppearance
+            $script:libraryWarning += ' Appearance applies only to this session.'
+        } elseif ([IO.File]::Exists($appearancePath)) {
             $choice = [IO.File]::ReadAllText($appearancePath)
-        } elseif (!$ReadOnly) {
-            $legacy = Join-Path $watchdogDirectory 'appearance.txt'
-            if ([IO.File]::Exists($legacy)) {
-                $old = [IO.File]::ReadAllText($legacy).Trim()
-                if ($old -cin 'Light','Dark') { $choice = $old }
-            }
-            if (!$script:libraryError) { Write-SettingsFile $appearancePath $choice }
         }
         if ($choice -cin 'Light','Dark','System') { $script:preferredMode = $choice }
         elseif ($script:palettes.Contains($choice)) { $script:preferredMode = 'theme:' + $script:palettes[$choice].Source.id }
-        elseif (!$script:libraryError) { $script:libraryWarning = 'The selected color theme is unavailable. Using System Default.' }
+        elseif (!$script:libraryError) { $script:libraryWarning = ($script:libraryWarning + ' The selected theme is unavailable. Using System Default.').Trim() }
     } catch {
         if (!$script:libraryError) { $script:libraryWarning = 'Cannot read or save the appearance preference.' }
     }
@@ -69,8 +68,11 @@ function Write-ThemePreference([string]$key) {
     $script:preferredMode = $key
     try {
         Write-SettingsFile $appearancePath $key
+        $script:sessionAppearancePath = $null
         if (!$script:libraryError) { $script:libraryWarning = [string]$script:themeCollection.Warning }
     } catch {
+        $script:sessionAppearancePath = $appearancePath
+        $script:sessionAppearance = $key
         if (!$script:libraryError) { $script:libraryWarning = 'Could not remember the appearance. It applies only to this session.' }
     }
 }
@@ -79,6 +81,9 @@ function Import-ThemeFiles([string[]]$paths) {
     if ($script:libraryError) { throw 'Theme library unavailable.' }
     $message = $script:themeCollection.Import($paths)
     Update-ThemeViews
+    if ($script:palettes.Contains($script:preferredMode)) {
+        $script:preferredMode = 'theme:' + $script:palettes[$script:preferredMode].Source.id
+    }
     return $message
 }
 

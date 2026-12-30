@@ -9,6 +9,8 @@ default-targets.txt
 default-targets.txt.*
 appearance.txt
 appearance.txt.*
+User Themes.json
+User Themes.json.*
 watchdog-cmd-runtime.ps1
 watchdog-cmd-runtime.ps1.*
 watchdog-runtime.ps1

@@ -635,6 +635,12 @@ class Appearance:
             self.update()
 
     def picker(self):
+        # Reload both files without reopening Settings or discarding edits on any tab.
+        try:
+            self.accept(self.owner.request('themes'))
+        except ValueError as exc:
+            notice(self.owner, 'Cannot refresh color themes', str(exc))
+            return
         with dialog(self.owner, 'Color themes', 1040, 680) as (window, content):
             self.open_picker = PalettePicker(self, window, content)
             try:
@@ -646,12 +652,12 @@ class Appearance:
     def manage(self, parent):
         with dialog(parent, 'Add/remove themes', 575, 520) as (window, content):
             content.add(caption('Your themes', 'palette-title'))
-            hint = label('Add a JSON theme or collection. Watchdog skips existing IDs and leaves '
-                         'the original file unchanged.')
+            hint = label('Imports go to User Themes.json. A personal theme takes priority over '
+                         'an installed theme with the same ID. Removing a theme edits its file.')
             hint.set_width_chars(35)
             content.add(hint)
             entries = column(6)
-            entries.get_accessible().set_name('Imported themes')
+            entries.get_accessible().set_name('Installed and personal themes')
             status = label()
             status.set_width_chars(30)
             status.set_lines(3)
@@ -675,8 +681,11 @@ class Appearance:
                 if paths:
                     request('import', paths=paths)
 
+            def owner_file(theme):
+                return 'User Themes.json' if theme['personal'] else 'JAM Themes.json'
+
             def remove(theme):
-                detail = theme['id'] + '\nThe original file stays unchanged.'
+                detail = f"{theme['id']}\nThis removes the theme from {owner_file(theme)}."
                 if self.mode == theme_key(theme):
                     detail += ' Watchdog will use System Default.'
                 if notice(window, f'Remove {title_for(theme)}?', detail, 'Remove'):
@@ -715,7 +724,7 @@ class Appearance:
                     title = column(3)
                     title.add(caption(' '.join(theme['name'].splitlines()), 'palette-name'))
                     title.add(caption(f"{theme['appearance'].title()} · {' '.join(theme['id'].splitlines())}"))
-                    description = f"{title_for(theme)}\n{theme['id']}"
+                    description = f"{title_for(theme)}\n{theme['id']}\n{owner_file(theme)}"
                     title.set_tooltip_text(description)
                     item = row(title)
                     item.get_style_context().add_class('palette-item')

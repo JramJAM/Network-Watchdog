@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: LicenseRef-MIT-Plus-Commons-Clause-1.0
 """Integration checks against a staged/extracted Linux build in a disposable XDG root."""
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -144,49 +143,74 @@ class Linux(unittest.TestCase):
         log.write_text('2000-01-01 00:00:00 +00:00  Expired\nUnknown\n')
         request, model = self.open()
         self.assertEqual(log.read_text(), 'Unknown\n')
-        self.assertEqual(len(model['themes']), 26)
         self.assertFalse(model['libraryWarning'])
         asset = APP / 'assets/JAM Themes.json'
-        self.assertEqual(hashlib.sha256(asset.read_bytes()).hexdigest(),
-                         'df238752347d2ee49eba945cb3367971075f4983d7bc2478371c96f78cb1cc0f')
+        source = Path(__file__).resolve().parents[1] / 'assets/JAM Themes.json'
+        self.assertEqual(asset.read_bytes(), source.read_bytes())
+        self.assertCountEqual([t['id'] for t in model['themes']],
+                              [t['id'] for t in json.loads(source.read_bytes())['themes']])
+        self.assertFalse((self.profile / 'User Themes.json').exists())
         for theme in model['themes']:
+            self.assertFalse(theme['personal'])
             self.assertEqual(theme['partnerKey'], 'theme:' + theme['pairedThemeId'])
         for path in ('README.md', 'docs/screenshots/windows-color-themes.png', 'docs/screenshots/linux-color-themes.png'):
             self.assertTrue((APP / path).is_file())
 
-    def test_theme_upgrade_and_round_trip(self):
+    def theme_fixture(self):
+        # Never edit the packaged asset. Each test uses its own copy of the editor.
+        app = self.root / 'app'
+        (app / 'assets').mkdir(parents=True)
+        for pattern in ('*.ps1', '*.cs'):
+            for path in APP.glob(pattern):
+                shutil.copyfile(path, app / path.name)
+        location = patch('bridge.APP', app)
+        location.start()
+        self.addCleanup(location.stop)
         self.profile.mkdir(parents=True)
+        self.personal = self.profile / 'User Themes.json'
+        self.jam = app / 'assets/JAM Themes.json'
+        sample = json.loads((APP / 'assets/JAM Themes.json').read_bytes())['themes'][0]
+        sample.pop('pairedThemeId', None)
+        return sample
+
+    def test_theme_upgrade_and_round_trip(self):
+        sample = self.theme_fixture()
         current = self.profile / 'color-themes-v1.local.json'
         legacy = self.profile / 'themes.local.json'
         appearance = self.profile / 'appearance.txt'
-        sample = json.loads((APP / 'assets/JAM Themes.json').read_text())['themes'][0]
-        sample.update(id='old', name='Previous')
-        legacy.write_text(json.dumps(dict(themes=[sample])))
+        original = json.dumps(dict(themes=[dict(sample, id='old', name='Previous')]))
+        legacy.write_text(original)
+        current.write_text(original)
         appearance.write_text('old')
-        original = legacy.read_bytes()
+        light = dict(sample, id='day', name='Grove', appearance='light', pairedThemeId='SYSTEM')
+        dark = dict(sample, id='System', name='Grove', appearance='dark', pairedThemeId='DAY',
+                    extra=dict(Source='keep'))
+        self.jam.write_text(json.dumps(dict(themes=[light], installed=True)))
+        before = self.jam.read_bytes()
         request, model = self.open()
         self.assertEqual(model['mode'], 'System')
-        self.assertEqual(len(model['themes']), 26)
-        self.assertNotIn('old', [item['id'] for item in model['themes']])
-        self.assertEqual(current.stat().st_mode & 0o077, 0)
-        key = model['themes'][0]['partnerKey']
-        request('remove', key=key)
-        sample.update(id='System', name='New', extra=dict(Source='keep'))
+        self.assertEqual([t['id'] for t in model['themes']], ['day'])
+        self.assertIsNone(model['themes'][0]['partnerKey'])
+        self.assertIn('Skipped 1', request('import', paths=[str(self.jam)])['message'])
+        self.assertFalse(self.personal.exists())
         source = self.root / 'sample.json'
-        source.write_text(json.dumps(sample))
+        source.write_text(json.dumps(dark))
         imported = request('import', paths=[str(source)])
         self.assertEqual(imported['message'], 'Added 1 theme.')
-        self.assertIsNone(imported['themes'][-1]['partnerKey'])
+        self.assertEqual(self.personal.stat().st_mode & 0o077, 0)
+        self.assertEqual([t['id'] for t in json.loads(self.personal.read_bytes())['themes']], ['System'])
+        self.assertEqual({t['id']: t['partnerKey'] for t in imported['themes']},
+                         {'day': 'theme:System', 'System': 'theme:day'})
         self.assertIn('Skipped 1', request('import', paths=[str(source)])['message'])
         request('mode', mode='theme:System')
         again, model = self.open()
         self.assertEqual(model['mode'], 'theme:System')
-        self.assertEqual(len(model['themes']), 26)
-        self.assertNotIn(key, ['theme:' + t['id'] for t in model['themes']])
-        self.assertEqual(legacy.read_bytes(), original)
+        self.assertEqual(len(model['themes']), 2)
+        self.assertEqual(legacy.read_text(), original)
+        self.assertEqual(current.read_text(), original)
         self.assertEqual(appearance.read_text(), 'old')
-        for kind, count, choice in [('single', 1, 'theme:System'), ('linked', 2, model['themes'][1]['partnerKey']),
-                                    ('all', 26, 'System')]:
+        for kind, count, choice in [('single', 1, 'theme:System'), ('linked', 2, 'theme:day'),
+                                    ('all', 2, 'System')]:
             out = self.root / (kind + '.json')
             again('export', path=str(out), key=choice, kind=kind)
             data = json.loads(out.read_text())
@@ -194,37 +218,117 @@ class Linux(unittest.TestCase):
             self.assertEqual(len(data['themes']), count)
             if kind == 'linked':
                 self.assertEqual([t['appearance'] for t in data['themes']], ['light', 'dark'])
-            else:
-                self.assertEqual(data['themes'][-1]['extra'], sample['extra'])
+            self.assertEqual(next(t for t in data['themes'] if t['id'] == 'System')['extra'], dark['extra'])
             with self.assertRaises(ValueError):
                 again('export', path=str(out), key=choice, kind=kind)
         split = self.root / 'separate'
         split.mkdir()
-        key = model['themes'][1]['partnerKey']
-        (split / 'Apple Dark.json').write_text('existing')
+        key = 'theme:System'
+        (split / 'Grove Dark.json').write_text('existing')
         with self.assertRaises(ValueError):
             again('export', path=str(split), key=key, kind='separate')
-        self.assertEqual((split / 'Apple Dark.json').read_text(), 'existing')
-        self.assertFalse((split / 'Apple Light.json').exists())
-        (split / 'Apple Dark.json').unlink()
+        self.assertEqual((split / 'Grove Dark.json').read_text(), 'existing')
+        self.assertFalse((split / 'Grove Light.json').exists())
+        (split / 'Grove Dark.json').unlink()
         again('export', path=str(split), key=key, kind='separate')
         for variant in ['Light', 'Dark']:
-            exported = json.loads((split / f'Apple {variant}.json').read_text())
+            exported = json.loads((split / f'Grove {variant}.json').read_text())
+            self.assertEqual('installed' in exported, variant == 'Light')
             self.assertEqual(exported['Source'], 'https://github.com/JramJAM')
             self.assertEqual(len(exported['themes']), 1)
             self.assertEqual(exported['themes'][0]['appearance'], variant.lower())
             self.assertIn('pairedThemeId', exported['themes'][0])
         self.assertEqual(again('remove', key='theme:System')['mode'], 'System')
-        self.assertEqual(json.loads(source.read_text()), sample)
+        self.assertEqual(json.loads(self.personal.read_bytes())['themes'], [])
+        self.assertEqual(self.jam.read_bytes(), before)
+        self.assertEqual(json.loads(source.read_text()), dark)
         with self.assertRaises(ValueError):
             request('remove', key='theme:System')  # Outdated snapshot
-        current.write_text('broken')
-        broken, model = self.open()
-        self.assertTrue(model['libraryWarning'])
+        self.assertEqual(request('themes')['mode'], 'System')
+
+    def test_theme_swap_and_damaged_files(self):
+        sample = self.theme_fixture()
+        defaults = [dict(sample, id=f'd{i}', name=f'Default {i}') for i in range(10)]
+        personal = [dict(sample, id=f'p{i}', name=f'Custom {i}') for i in range(3)]
+        source = self.root / 'sample.json'
+        source.write_text(json.dumps(dict(themes=personal)))
+        request, model = self.open()
         self.assertEqual(model['themes'], [])
+        self.assertFalse(self.jam.exists() or self.personal.exists())
+        self.assertEqual(request('mode', mode='Dark')['mode'], 'Dark')
+        self.assertEqual(len(request('import', paths=[str(source)])['themes']), 3)
+        self.assertFalse(self.jam.exists())
+        request('mode', mode='theme:p1')
+        personal_bytes = self.personal.read_bytes()
+
+        def refresh(expected):
+            result = request('themes')
+            self.assertEqual(result['mode'], 'theme:p1')
+            self.assertEqual(self.personal.read_bytes(), personal_bytes)
+            self.assertEqual([t['id'] for t in result['themes']], [t['id'] for t in personal + expected])
+            return result
+
+        installed = json.dumps(dict(themes=defaults, extra='keep'))
+        self.jam.write_text(installed)
+        self.jam.chmod(0o640)
+        refresh(defaults)
+        for key in ('theme:d0', 'theme:d1'):
+            request('remove', key=key)
+        saved = json.loads(self.jam.read_bytes())
+        self.assertEqual(self.jam.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(saved['extra'], 'keep')
+        self.assertEqual(saved['Source'], 'https://github.com/JramJAM')
+        self.assertEqual([t['id'] for t in saved['themes']], [t['id'] for t in defaults[2:]])
+        refresh(defaults[2:])
+        other = [dict(sample, id=f'r{i}', name=f'Replacement {i}') for i in range(4)]
+        self.jam.write_text(json.dumps(dict(themes=other)))
+        refresh(other)
+        self.jam.write_text(installed)
+        refresh(defaults)
+        self.jam.write_text('{"themes":[]}')
+        refresh([])
+        self.jam.unlink()
+        refresh([])
+        self.jam.write_text('broken')
+        self.assertIn('JAM Themes.json', refresh([])['libraryWarning'])
+        self.assertEqual(self.jam.read_text(), 'broken')
+        self.jam.write_text(installed)
+        self.personal.write_text('broken')
+        model = request('themes')
+        self.assertEqual(model['mode'], 'System')
+        self.assertIn('User Themes.json', model['libraryWarning'])
+        self.assertEqual(len(model['themes']), len(defaults))
         with self.assertRaises(ValueError):
-            broken('import', paths=[str(source)])
-        self.assertEqual(current.read_text(), 'broken')
+            request('import', paths=[str(source)])
+        self.assertEqual(len(request('remove', key='theme:d0')['themes']), len(defaults) - 1)
+        self.assertEqual(self.personal.read_text(), 'broken')
+
+    def test_theme_override_and_stale_ownership(self):
+        sample = self.theme_fixture()
+        default = dict(sample, id='sample', name='Original')
+        self.jam.write_text(json.dumps(dict(themes=[default])))
+        before = self.jam.read_bytes()
+        first, _ = self.open()
+        second, _ = self.open()
+        self.jam.chmod(0o444)
+        with self.assertRaises(ValueError):
+            first('remove', key='theme:sample')
+        source = self.root / 'sample.json'
+        source.write_text(json.dumps(dict(default, id='SAMPLE', name='Override')))
+        updated = first('import', paths=[str(source)])
+        self.assertEqual([(t['id'], t['personal']) for t in updated['themes']], [('SAMPLE', True)])
+        self.jam.chmod(0o644)
+        with self.assertRaises(ValueError):
+            second('remove', key='theme:sample')
+        self.assertEqual(self.jam.read_bytes(), before)
+        self.assertEqual(second('themes')['themes'][0]['name'], 'Override')
+        removed = second('remove', key='theme:SAMPLE')
+        self.assertEqual(removed['themes'][0]['name'], 'Original')
+        self.assertEqual(self.jam.read_bytes(), before)
+        self.assertEqual(json.loads(self.personal.read_bytes())['themes'], [])
+        second('remove', key='theme:sample')
+        self.assertEqual(json.loads(self.jam.read_bytes())['themes'], [])
+        self.assertEqual(first('themes')['themes'], [])
 
     def test_process_matching_with_fake_handles(self):
         fake = self.root / '42777'

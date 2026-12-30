@@ -192,11 +192,6 @@ namespace WatchdogAppearance
             "warningForeground", "errorBackground", "errorForeground", "informationBackground", "informationForeground"
         };
 
-        private readonly string path;
-        private byte[] original;
-        private Map document;
-        public string Warning { get; private set; }
-        private Items Themes { get { return (Items)document["themes"]; } }
         private static InvalidDataException Invalid() { return new InvalidDataException("Invalid theme or collection."); }
 
         private static string Text(Map item, string key, bool allowEmpty = false)
@@ -359,9 +354,17 @@ namespace WatchdogAppearance
                     RejectLink(target);
                     if ((File.GetAttributes(target) & FileAttributes.ReadOnly) != 0)
                         throw new IOException("Read-only collection.");
-                    using (var existing = File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    using (var existing = File.Open(target, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete))
                     {
                         if (!expected.SequenceEqual(Read(existing))) throw new IOException("Collection changed on disk.");
+#if WATCHDOG_UNIX
+                        // Linux starts with umask 077. Keep the owner's existing
+                        // permission bits when replacing an editable shared asset.
+                        var mode = File.GetUnixFileMode(target);
+                        if ((mode & (UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) == 0)
+                            throw new IOException("Read-only collection.");
+                        File.SetUnixFileMode(temp, mode & (UnixFileMode)511);
+#endif
                         File.Replace(temp, target, null);
                     }
                 }
@@ -371,56 +374,94 @@ namespace WatchdogAppearance
             finally { if (created) File.Delete(temp); }
         }
 
-        public ThemeCollection(string local, string bundled, bool checkOnly)
+        // Each snapshot owns its original bytes and its extension data. A missing
+        // file contributes no entries. A failed read never becomes writable.
+        private sealed class Catalog
         {
-            path = local;
-            try { original = Read(local); }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
-            document = original == null ? new Map { { "themes", new Items() } } : Decode(original, false);
-            Map defaults;
-            try { defaults = Decode(Read(bundled), false); }
-            catch (Exception ex)
+            internal readonly string FileName;
+            internal readonly string Error;
+            internal Map Document = new Map { { "themes", new Items() } };
+            internal Items Entries { get { return (Items)Document["themes"]; } }
+            private byte[] original;
+
+            internal Catalog(string file)
             {
-                if (!(ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException ||
-                    ex is ArgumentException || ex is KeyNotFoundException)) throw;
-                if (original == null) throw;
-                Warning = "Cannot load JAM Themes.json. Using your saved collection.";
-                return;
-            }
-            // A versioned profile starts with the shipped collection only. Record every
-            // offered ID so that removals (including an empty library) survive upgrades.
-            if (original == null) document = defaults;
-            var offered = new HashSet<string>(Ids);
-            object previous;
-            if (document.TryGetValue("jamDefaultThemes", out previous))
-            {
-                if (!(previous is Items)) throw Invalid();
-                foreach (object id in (Items)previous) if (id is string) offered.Add((string)id);
-            }
-            var installed = new HashSet<string>(Themes.Cast<Map>().Select(t => (string)t["id"]), Ids);
-            bool changed = original == null;
-            foreach (Map item in (Items)defaults["themes"])
-            {
-                string id = (string)item["id"];
-                if (!offered.Add(id)) continue;
-                if (installed.Add(id)) Themes.Add(item);
-                changed = true;
-            }
-            if (changed)
-            {
-                document["jamDefaultThemes"] = offered.OrderBy(id => id, Ids).Cast<object>().ToList();
-                if (!checkOnly)
+                FileName = Path.GetFullPath(file);
+                try
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(path));
-                    original = Save(path, document, original);
+                    original = Read(FileName);
+                    Document = Decode(original, false);
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (Exception ex)
+                {
+                    if (!(ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException ||
+                        ex is ArgumentException || ex is KeyNotFoundException)) throw;
+                    Error = "Cannot read " + Path.GetFileName(file) + ". Repair it and reopen Color themes.";
                 }
             }
+
+            internal void CheckOwnership()
+            {
+                // A personal override added in another window can change which
+                // file a removal targets even when the installed file is unchanged.
+                if (Error != null && original == null)
+                {
+                    if (new Catalog(FileName).Error != null) return;
+                    throw new IOException("Personal collection changed. Reopen Color themes.");
+                }
+                byte[] now = null;
+                try { now = Read(FileName); }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                if (original == null ? now != null : now == null || !original.SequenceEqual(now))
+                    throw new IOException("Theme ownership changed. Reopen Color themes.");
+            }
+
+            internal void Commit(Items next)
+            {
+                if (Error != null) throw new IOException(Error);
+                var copy = new Map(Document);
+                copy["themes"] = next;
+                if (original == null) Directory.CreateDirectory(Path.GetDirectoryName(FileName));
+                original = Save(FileName, copy, original);
+                Document = copy;
+            }
+        }
+
+        private readonly Catalog defaults, personal;
+        private readonly Dictionary<string, Map> records = new Dictionary<string, Map>(Ids);
+        private readonly Dictionary<string, Catalog> owners = new Dictionary<string, Catalog>(Ids);
+        private readonly bool readOnly;
+        public string Warning { get; private set; }
+
+        public ThemeCollection(string local, string bundled, bool checkOnly)
+        {
+            readOnly = checkOnly;
+            defaults = new Catalog(bundled);
+            personal = new Catalog(local);
+            Warning = (defaults.Error + " " + personal.Error).Trim();
+            Merge();
+        }
+
+        private void Merge()
+        {
+            records.Clear();
+            owners.Clear();
+            foreach (var source in new[] { defaults, personal })
+                foreach (Map item in source.Entries)
+                {
+                    var id = (string)item["id"];
+                    records[id] = item;
+                    owners[id] = source;
+                }
         }
 
         private Map Find(string id)
         {
-            return Themes.Cast<Map>().FirstOrDefault(t => Ids.Equals((string)t["id"], id));
+            Map item;
+            return records.TryGetValue(id, out item) ? item : null;
         }
 
         private static bool Paired(Map first, Map second)
@@ -434,12 +475,11 @@ namespace WatchdogAppearance
         // projection back over the full document or treat extensions as UI roles.
         public IEnumerable<Map> Views()
         {
-            var index = Themes.Cast<Map>().ToDictionary(t => (string)t["id"], Ids);
-            foreach (Map t in Themes)
+            foreach (var t in records.Values.OrderBy(item => (string)item["name"], Ids))
             {
                 Map other;
                 string partner = null;
-                if (t.ContainsKey("pairedThemeId") && index.TryGetValue((string)t["pairedThemeId"], out other)
+                if (t.ContainsKey("pairedThemeId") && records.TryGetValue((string)t["pairedThemeId"], out other)
                     && Paired(t, other)) partner = "theme:" + other["id"];
                 var colors = new Map();
                 for (int i = 1; i <= 5; i++) colors["s" + i] = ((Map)t["swatches"])["s" + i];
@@ -448,46 +488,94 @@ namespace WatchdogAppearance
                     { "description", t.ContainsKey("description") ? t["description"] : "" },
                     { "swatches", colors }, { "roles", Roles.ToDictionary(k => k, k => ((Map)t["roles"])[k]) },
                     { "scrimOpacity", double.Parse(Opacity(t) ?? "0.48", CultureInfo.InvariantCulture) },
-                    { "partnerKey", partner }
+                    { "partnerKey", partner }, { "personal", owners[(string)t["id"]] == personal }
                 };
                 if (t.ContainsKey("pairedThemeId")) view["pairedThemeId"] = t["pairedThemeId"];
                 yield return view;
             }
         }
 
-        private void Commit(Items next)
+        // Serialize the compare-and-replace interval across Settings processes.
+        // The mutex leaves no lock file in either installation or profile.
+        private void Commit(Catalog target, Items next)
         {
-            var copy = new Map(document);
-            copy["themes"] = next;
-            original = Save(path, copy, original);
-            document = copy;
+            if (readOnly) throw new IOException("Read-only session.");
+            using (var gate = new System.Threading.Mutex(false, "JAM.NetworkWatchdog.ThemeWrite"))
+            {
+                try
+                {
+                    if (!gate.WaitOne(3000)) throw new IOException("Theme library busy.");
+                }
+                catch (System.Threading.AbandonedMutexException) { } // Acquired after an interrupted writer.
+                try
+                {
+                    if (target == defaults) personal.CheckOwnership();
+                    target.Commit(next);
+                    Merge();
+                }
+                finally { gate.ReleaseMutex(); }
+            }
+        }
+
+        // Compare normalized JSON independently of object property order.
+        private static bool Equivalent(object left, object right)
+        {
+            if (left is Map && right is Map)
+            {
+                var a = (Map)left;
+                var b = (Map)right;
+                return a.Count == b.Count && a.All(p => b.ContainsKey(p.Key) && Equivalent(p.Value, b[p.Key]));
+            }
+            if (left is Items && right is Items)
+            {
+                var a = (Items)left;
+                var b = (Items)right;
+                return a.Count == b.Count && a.Select((value, i) => Equivalent(value, b[i])).All(equal => equal);
+            }
+            if (left is ThemeJson.Token && right is ThemeJson.Token)
+                return ((ThemeJson.Token)left).Raw == ((ThemeJson.Token)right).Raw;
+            return object.Equals(left, right);
         }
 
         public string Import(string[] paths)
         {
-            var next = new Items(Themes);
-            var known = new HashSet<string>(Themes.Cast<Map>().Select(t => (string)t["id"]), Ids);
+            if (personal.Error != null) throw new IOException(personal.Error);
+            var next = new Items(personal.Entries);
+            var known = new HashSet<string>(next.Cast<Map>().Select(t => (string)t["id"]), Ids);
             int skipped = 0;
             foreach (string file in paths)
             {
                 var incoming = (Items)Decode(Read(file), true)["themes"];
                 foreach (Map item in incoming)
-                    if (known.Add((string)item["id"])) next.Add(item);
-                    else skipped++;
+                {
+                    var id = (string)item["id"];
+                    if (known.Contains(id) || Equivalent(item, Find(id))) { skipped++; continue; }
+                    known.Add(id);
+                    next.Add(item);
+                }
             }
-            int added = next.Count - Themes.Count;
+            int added = next.Count - personal.Entries.Count;
             if (added == 0) return skipped == 0 ? "This collection has no themes." :
-                "Skipped " + skipped + ". All theme IDs are already in your library.";
-            Commit(next);
+                "Skipped " + skipped + ". All themes are already in your library.";
+            Commit(personal, next);
             return (added == 1 ? "Added 1 theme." : "Added " + added + " themes.") +
                 (skipped == 0 ? "" : " Skipped " + skipped + (skipped == 1 ? " existing ID." : " existing IDs."));
         }
 
         public void Remove(string id)
         {
-            var next = new Items(Themes);
+            Catalog owner;
+            if (!owners.TryGetValue(id, out owner)) throw Invalid();
+            var next = new Items(owner.Entries);
             if (!next.Remove(Find(id))) throw Invalid();
-            Commit(next);
+            Commit(owner, next);
+        }
+
+        private void CheckDestination(string file)
+        {
+            var path = Path.GetFullPath(file);
+            if (Ids.Equals(path, defaults.FileName) || Ids.Equals(path, personal.FileName))
+                throw new IOException("Choose a file outside the two theme collections.");
         }
 
         private static string VariantFileName(Map theme, bool sameName)
@@ -502,11 +590,12 @@ namespace WatchdogAppearance
             return name + ".json";
         }
 
-        private static void ExportSeparate(string folder, Map copy, Items pair)
+        private void ExportSeparate(string folder, Items pair)
         {
             RejectLink(folder);
             bool sameName = Ids.Equals(Text((Map)pair[0], "name"), Text((Map)pair[1], "name"));
             var paths = pair.Cast<Map>().Select(t => Path.Combine(folder, VariantFileName(t, sameName))).ToArray();
+            foreach (string path in paths) CheckDestination(path);
             if (Ids.Equals(paths[0], paths[1]) || paths.Any(p => File.Exists(p) || Directory.Exists(p)))
                 throw new IOException("Choose a folder with two unused filenames.");
             // Stage both documents before publishing either. If a second writer
@@ -514,9 +603,10 @@ namespace WatchdogAppearance
             var staged = new List<string>();
             try
             {
-                foreach (var variant in pair)
+                foreach (Map variant in pair)
                 {
                     var target = Path.Combine(folder, Path.GetRandomFileName());
+                    var copy = new Map(owners[(string)variant["id"]].Document);
                     copy["themes"] = new Items { variant };
                     Save(target, copy, null);
                     staged.Add(target);
@@ -537,8 +627,10 @@ namespace WatchdogAppearance
         {
             if (kind != "separate" && !string.Equals(Path.GetExtension(file), ".json", StringComparison.OrdinalIgnoreCase))
                 throw Invalid();
-            var copy = new Map(document);
-            copy.Remove("jamDefaultThemes");
+            if (kind != "separate") CheckDestination(file);
+            var copy = new Map(defaults.Document);
+            foreach (var field in personal.Document) copy[field.Key] = field.Value;
+            copy["themes"] = records.Values.Cast<object>().ToList();
             if (kind != "all")
             {
                 var theme = Find(id);
@@ -552,11 +644,13 @@ namespace WatchdogAppearance
                     else subset.Insert(0, partner);
                     if (kind == "separate")
                     {
-                        ExportSeparate(file, copy, subset);
+                        ExportSeparate(file, subset);
                         return;
                     }
                 }
                 else if (kind != "single") throw Invalid();
+                if (subset.Cast<Map>().All(t => owners[(string)t["id"]] == owners[id]))
+                    copy = new Map(owners[id].Document);
                 copy["themes"] = subset;
             }
             Save(file, copy, null);
